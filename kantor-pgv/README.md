@@ -25,3 +25,7 @@ Selesai. Chat bot-nya: `/ide promo weekend CH Ambarita`.
 - Jendela Claude Code harus tetap kebuka. Kalau ditutup/laptop mati, karyawan libur.
 - Kalau muncul pertanyaan izin di terminal, Claude nunggu. Izin yang aman udah dibuka di `.claude/settings.json`.
 - Pemakaian ikut kuota langganan Claude lo (sama dengan chat Claude biasa).
+
+## Pembukuan (opsional, setelah PR pembukuan-villa#1 di-merge)
+Set environment variable Windows `PGV_PEMBUKUAN_TOKEN` (isi = secret AGENT_TOKEN di Worker pembukuan-villa) lewat
+Start > "Edit environment variables for your account" > New. Tutup & buka lagi `mulai-kantor.bat`.

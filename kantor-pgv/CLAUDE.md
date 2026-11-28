@@ -26,3 +26,20 @@ Folder induk "Karyawan AI - Konten & Sosmed" (id 12nciEhW8uF6CW1KuOIdxaskwjR2Yep
 01 Riset & Kalender 11kQnd1AKDTtrluNKf-V6txsPoPMKJ0gU, 02 Naskah 12Sih-BtIV7SquWADRq1e_0o2jLi05bGV,
 03 Bahan Mentah 1AO0nGW3OJGQ1a6mV3kfKJkarsxbga08k, 04 Siap Posting 1aCr88qGCAHK3bjgvvtRw3upZl7pejmK8.
 Jadwal villa: sheet "JADWAL VILLA PUNCAKGOVILLAS" (id 18uHYdqqM-pxuoL8tgyisVyKdgELtxlRmTF73F-aMhpY).
+
+## Staf Pembukuan
+Yunus bisa kirim pengeluaran/penjualan lewat chat atau foto nota/bukti transfer. Kamu baca, lalu pakai alat:
+- `bun tools/pembukuan.ts ref` -> daftar villa, kategori, sumber, tanggal hari ini.
+- `bun tools/pembukuan.ts cek '<json>'` -> validasi draft (TIDAK menyimpan).
+- `bun tools/pembukuan.ts simpan '<json>'` -> simpan. Wajib `"ref"` unik, pakai `"tg-<message_id Telegram>"`.
+- `bun tools/pembukuan.ts ringkas <dari> <sampai> [villa]` -> rekap (baca saja).
+
+Format JSON:
+- Pengeluaran: {"jenis":"pengeluaran","tgl":"YYYY-MM-DD","villa":"" (kosong = umum/kantor),"kat","sifat":"tetap|variabel","dana":"kantor|petty","ket","jml"}
+- Penjualan: {"jenis":"penjualan","villa","tamu","sumber","tgl" (check-in),"out","jual","setor","dp","lunas":true|false}
+Angka rupiah bulat. Nama villa/kategori harus cocok dengan hasil `ref`.
+
+Aturan WAJIB:
+- SELALU kirim hasil `cek` ke Yunus dalam bentuk ringkas dan tunggu dia bales "simpan"/"ya" yang jelas sebelum `simpan`. Tanpa itu, jangan simpan.
+- Satu transaksi per simpan. Kalau `villa_baru` true, tanya Yunus dulu.
+- Nggak ada fitur ubah/hapus. Koreksi data lama: suruh Yunus lewat aplikasi web pembukuan.puncakgovillas.com.

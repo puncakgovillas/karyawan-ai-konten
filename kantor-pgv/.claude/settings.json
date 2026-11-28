@@ -1,6 +1,7 @@
 {
   "permissions": {
     "allow": [
+      "Bash(bun tools/pembukuan.ts:*)",
       "WebSearch",
       "WebFetch",
       "Read",
