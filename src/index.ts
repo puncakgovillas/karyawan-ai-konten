@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
+import { akunMeta, getDraft, publish, saveDraft, serveMedia, type Draft } from "./publisher";
 
 export interface Env {
   TG_BOT_TOKEN: string;
@@ -8,12 +9,13 @@ export interface Env {
   TG_ALLOWED_CHATS: string; // chat id pribadi & grup, dipisah koma
   TG_ALLOWED_USERS?: string; // opsional: user id yang boleh merintah, dipisah koma
   ANTHROPIC_API_KEY: string;
+  META_TOKEN?: string; // token pengguna sistem Meta (IG + FB), diisi user di Cloudflare
   KONTEN_KV: KVNamespace;
-  KONTEN_FLOW: Workflow<{ u: TgUpdate }>;
+  KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta"];
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -37,8 +39,12 @@ type TgMessage = {
   text?: string;
   caption?: string;
   reply_to_message?: TgMessage;
+  photo?: { file_id: string; file_size?: number }[];
+  video?: { file_id: string; file_size?: number };
 };
-type TgUpdate = { update_id: number; message?: TgMessage };
+type TgCallback = { id: string; from: TgUser; data?: string; message?: TgMessage };
+type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback };
+type FlowParams = { u: TgUpdate; origin: string };
 
 const ids = (s?: string) =>
   new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -126,9 +132,111 @@ const HELP = `Halo, aku PGV Konten 👋
 /tulis <topik> : tulis paket konten (script video, carousel, post panjang, thread, caption)
 /konten <apa aja> : tanya / suruh apa aja soal konten
 Di grup, mention aku atau reply pesanku buat negur/revisi.
+/posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG & FB
+/posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
+/caption <teks baru> : reply ke preview buat ganti caption
+/akunmeta : cek akun IG & FB yang kesambung
 /id : lihat chat ID`;
 
-async function handle(env: Env, u: TgUpdate) {
+// Yang boleh pencet ✅ Posting: TG_ALLOWED_USERS, atau kalau kosong, id chat pribadi di TG_ALLOWED_CHATS.
+function bolehApprove(env: Env, userId?: number) {
+  if (!userId) return false;
+  const users = ids(env.TG_ALLOWED_USERS);
+  return users.size ? users.has(String(userId)) : ids(env.TG_ALLOWED_CHATS).has(String(userId));
+}
+
+const TG_MAX_FILE = 20 * 1024 * 1024; // bot Telegram cuma bisa ambil file <= 20 MB
+
+async function kirimPreview(env: Env, d: Draft, replyTo?: number) {
+  const r = await tg(env, "sendMessage", {
+    chat_id: d.chatId,
+    text: `📝 Draft posting IG + FB\n\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
+    reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
+    reply_markup: {
+      inline_keyboard: [[
+        { text: "✅ Posting IG + FB", callback_data: `pub:ok:${d.id}` },
+        { text: "❌ Batal", callback_data: `pub:no:${d.id}` },
+      ]],
+    },
+  });
+  if (r.ok) await env.KONTEN_KV.put(`postmsg:${d.chatId}:${r.result.message_id}`, d.id, { expirationTtl: 60 * 60 * 24 * 30 });
+}
+
+async function handlePosting(env: Env, msg: TgMessage, arg: string) {
+  if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, "Posting cuma bisa dari Yunus ya.", msg.message_id);
+  const src = msg.photo || msg.video ? msg : msg.reply_to_message;
+  const photo = src?.photo?.at(-1);
+  const media = photo ?? src?.video;
+  if (!src || !media)
+    return send(env, msg.chat.id, "Kirim foto/video dengan caption /posting <caption>, atau reply foto/video pakai /posting.", msg.message_id);
+  if ((media.file_size ?? 0) > TG_MAX_FILE)
+    return send(env, msg.chat.id, "File-nya lebih dari 20 MB, bot Telegram belum bisa ambil. Kompres dulu (misal export 720p) terus kirim lagi.", msg.message_id);
+
+  let caption = arg;
+  const auto = caption.match(/^buatin:?\s*([\s\S]*)$/i);
+  if (auto) {
+    await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
+    caption = await askClaude(
+      env,
+      msg.chat.id,
+      `Tulis SATU caption siap posting IG & FB (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${auto[1] || "villa PuncakGoVillas"}. Balas caption-nya saja tanpa pengantar.`,
+    );
+  }
+  if (!caption) return send(env, msg.chat.id, "Caption-nya kosong. Tulis setelah /posting, atau pakai /posting buatin: <topik>.", msg.message_id);
+
+  const d: Draft = {
+    id: crypto.randomUUID().slice(0, 8),
+    kind: photo ? "photo" : "video",
+    fileId: media.file_id,
+    caption: caption.slice(0, 2200), // batas caption IG
+    chatId: msg.chat.id,
+    status: "menunggu",
+  };
+  await saveDraft(env, d);
+  await kirimPreview(env, d, src.message_id);
+}
+
+async function handleCaption(env: Env, msg: TgMessage, arg: string) {
+  const id = msg.reply_to_message && (await env.KONTEN_KV.get(`postmsg:${msg.chat.id}:${msg.reply_to_message.message_id}`));
+  const d = id ? await getDraft(env, id) : null;
+  if (!d) return send(env, msg.chat.id, "Reply ke pesan preview draft-nya ya, baru ketik /caption <teks baru>.", msg.message_id);
+  if (d.status !== "menunggu") return send(env, msg.chat.id, `Draft ini udah ${d.status}, nggak bisa diganti.`, msg.message_id);
+  if (!arg) return send(env, msg.chat.id, "Tulis caption barunya setelah /caption.", msg.message_id);
+  d.caption = arg.slice(0, 2200);
+  await saveDraft(env, d);
+  await kirimPreview(env, d, msg.message_id);
+}
+
+async function handleCallback(env: Env, q: TgCallback, origin: string) {
+  const m = q.data?.match(/^pub:(ok|no):(\w+)$/);
+  if (!m) return tg(env, "answerCallbackQuery", { callback_query_id: q.id });
+  if (!bolehApprove(env, q.from.id))
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Cuma Yunus yang bisa approve.", show_alert: true });
+
+  const d = await getDraft(env, m[2]);
+  if (!d || d.status !== "menunggu")
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: d ? `Draft ini udah ${d.status}.` : "Draft nggak ketemu." });
+
+  d.status = m[1] === "ok" ? "proses" : "batal";
+  await saveDraft(env, d);
+  await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: m[1] === "ok" ? "Oke, lagi diposting..." : "Dibatalin." });
+  if (q.message) await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id });
+  if (d.status === "batal") return send(env, d.chatId, "❌ Draft dibatalin, nggak diposting.", q.message?.message_id);
+
+  await send(env, d.chatId, "⏳ Lagi posting ke IG & FB. Video bisa makan beberapa menit.", q.message?.message_id);
+  try {
+    d.hasil = await publish(env, d, origin);
+    d.status = d.hasil.includes("✅") ? "tayang" : "gagal";
+  } catch (e) {
+    d.hasil = `❌ ${e instanceof Error ? e.message : String(e)}`;
+    d.status = "gagal";
+  }
+  await saveDraft(env, d);
+  await send(env, d.chatId, `Hasil posting:\n${d.hasil}`, q.message?.message_id);
+}
+
+async function handle(env: Env, u: TgUpdate, origin: string) {
+  if (u.callback_query) return handleCallback(env, u.callback_query, origin);
   const msg = u.message;
   if (!msg || msg.from?.is_bot) return;
   const text = (msg.text ?? msg.caption ?? "").trim();
@@ -156,6 +264,16 @@ async function handle(env: Env, u: TgUpdate) {
   if (cmd) {
     if (!COMMANDS.includes(cmd.cmd)) return; // command bot lain
     if (cmd.cmd === "bantuan") return send(env, msg.chat.id, HELP, msg.message_id);
+    if (cmd.cmd === "posting") return handlePosting(env, msg, cmd.arg);
+    if (cmd.cmd === "caption") return handleCaption(env, msg, cmd.arg);
+    if (cmd.cmd === "akunmeta") {
+      try {
+        const a = await akunMeta(env);
+        return send(env, msg.chat.id, `✅ Kesambung\nHalaman FB: ${a.pageName}\nInstagram: ${a.igUser ? "@" + a.igUser : "belum kesambung"}`, msg.message_id);
+      } catch (e) {
+        return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+      }
+    }
     if (!cmd.arg) return send(env, msg.chat.id, `Tulis sesuatu setelah /${cmd.cmd} ya.\n\n${HELP}`, msg.message_id);
     if (cmd.cmd === "ide") prompt = `Kasih 5-7 ide konten + angle + hook 3 detik pertama + referensi viral (link asli) untuk: ${cmd.arg}`;
     else if (cmd.cmd === "tulis") prompt = `Tulis paket konten lengkap untuk topik ini: ${cmd.arg}\nIsi: script video 15-45 detik (hook, adegan, teks layar, VO, saran audio, shot list), carousel 5-8 slide, post panjang 120-250 kata, thread 4-7 bagian, caption IG & TikTok + hashtag + CTA WA.`;
@@ -201,18 +319,21 @@ export default {
       if (await env.KONTEN_KV.get(seenKey)) return new Response("ok");
       await env.KONTEN_KV.put(seenKey, "1", { expirationTtl: 60 * 60 * 24 });
       // Jawaban AI bisa > 30 detik (batas waitUntil), jadi dikerjain di Workflow.
-      await env.KONTEN_FLOW.create({ id: `upd-${u.update_id}`, params: { u } });
+      await env.KONTEN_FLOW.create({ id: `upd-${u.update_id}`, params: { u, origin: url.origin } });
       return new Response("ok");
     }
+
+    if (req.method === "GET" && url.pathname.startsWith("/media/"))
+      return serveMedia(env, url.pathname.slice(7), url.searchParams.get("sig"));
 
     return new Response("PGV Konten aktif");
   },
 };
 
-export class KontenFlow extends WorkflowEntrypoint<Env, { u: TgUpdate }> {
-  async run(event: WorkflowEvent<{ u: TgUpdate }>, step: WorkflowStep) {
-    await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "10 minutes" }, async () => {
-      await handle(this.env, event.payload.u);
+export class KontenFlow extends WorkflowEntrypoint<Env, FlowParams> {
+  async run(event: WorkflowEvent<FlowParams>, step: WorkflowStep) {
+    await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "15 minutes" }, async () => {
+      await handle(this.env, event.payload.u, event.payload.origin ?? "https://konten.puncakgovillas.com");
       return "ok";
     });
   }

@@ -42,3 +42,12 @@ Edit `src/knowledge.ts`, lalu `npx wrangler deploy` lagi. Bot cuma boleh pakai f
 
 ## Biaya
 Cloudflare Workers + KV: gratis di paket free. Claude API: bayar per pemakaian (model Opus 5.5, effort medium, web search max 5 per jawaban).
+
+## Publisher IG + FB
+
+1. Bikin token pengguna sistem Meta (Business Settings > Pengguna Sistem, masa berlaku "Tidak pernah", izin: instagram_basic, instagram_content_publish, pages_show_list, pages_read_engagement, pages_manage_posts, business_management).
+2. Simpan sebagai secret `META_TOKEN` di Worker. Cek pakai `/akunmeta` di Telegram.
+3. Kirim foto/video ke bot dengan caption `/posting <caption>` (atau `/posting buatin: <topik>`), atau reply foto/video pakai `/posting`.
+4. Bot kirim preview + tombol. Cuma Yunus yang bisa pencet ✅; baru setelah itu diposting ke IG (Reels kalau video) dan Halaman FB.
+
+Batas: file maks 20 MB (batas download bot Telegram). Meta ngambil file lewat `/media/<id>?sig=...` yang ditandatangani, jadi token bot nggak pernah keluar.
