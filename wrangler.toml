@@ -10,7 +10,8 @@ binding = "KONTEN_KV"
 id = "cc18ee4547aa44b69aeb7159ef1eb813"
 
 # Secret (isi pakai: npx wrangler secret put NAMA):
-#   TG_BOT_TOKEN, TG_WEBHOOK_SECRET, TG_ALLOWED_CHATS, TG_ALLOWED_USERS (opsional), ANTHROPIC_API_KEY
+#   TG_BOT_TOKEN, TG_WEBHOOK_SECRET, TG_ALLOWED_CHATS, TG_ALLOWED_USERS (opsional), ANTHROPIC_API_KEY,
+#   META_TOKEN, THREADS_TOKEN, META_ADS_TOKEN (token iklan, izin ads_read), META_AD_ACCOUNT (opsional)
 
 # Workflow buat ngerjain jawaban AI yang lama (> 30 detik).
 [[workflows]]
@@ -19,4 +20,4 @@ binding = "KONTEN_FLOW"
 class_name = "KontenFlow"
 
 [triggers]
-crons = ["0 1 * * 1"] # Senin 08:00 WIB: perpanjang token Threads
+crons = ["0 1 * * *"] # 08:00 WIB tiap hari: laporan iklan; Senin juga laporan mingguan + perpanjang token Threads

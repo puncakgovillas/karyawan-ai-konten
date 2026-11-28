@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
+import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
 import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 
 export interface Env {
@@ -11,12 +12,15 @@ export interface Env {
   ANTHROPIC_API_KEY: string;
   META_TOKEN?: string; // token pengguna sistem Meta (IG + FB), diisi user di Cloudflare
   THREADS_TOKEN?: string; // token Threads, diisi user di Cloudflare
+  META_ADS_TOKEN?: string; // token iklan terpisah (ads_read/ads_management), diisi user di Cloudflare
+  META_AD_ACCOUNT?: string; // opsional: act_xxx kalau mau batasi ke satu akun iklan
+  IKLAN_CHAT?: string; // opsional: chat tujuan laporan iklan. Kosong = grup pertama di TG_ALLOWED_CHATS
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "iklan"];
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -137,6 +141,8 @@ Di grup, mention aku atau reply pesanku buat negur/revisi.
 /posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
 /caption <teks baru> : reply ke preview buat ganti caption
 /akunmeta : cek akun IG, FB & Threads yang kesambung
+/iklan [hari ini|kemarin|7 hari|30 hari] : laporan iklan Meta + saran (cuma baca, nggak ngubah apa-apa)
+/iklan akun : cek akun iklan yang kesambung
 /id : lihat chat ID`;
 
 // Yang boleh pencet ✅ Posting: TG_ALLOWED_USERS, atau kalau kosong, id chat pribadi di TG_ALLOWED_CHATS.
@@ -281,6 +287,7 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
         return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`);
       }
     }
+    if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
     if (!cmd.arg) return send(env, msg.chat.id, `Tulis sesuatu setelah /${cmd.cmd} ya.\n\n${HELP}`, msg.message_id);
     if (cmd.cmd === "ide") prompt = `Kasih 5-7 ide konten + angle + hook 3 detik pertama + referensi viral (link asli) untuk: ${cmd.arg}`;
     else if (cmd.cmd === "tulis") prompt = `Tulis paket konten lengkap untuk topik ini: ${cmd.arg}\nIsi: script video 15-45 detik (hook, adegan, teks layar, VO, saran audio, shot list), carousel 5-8 slide, post panjang 120-250 kata, thread 4-7 bagian, caption IG & TikTok + hashtag + CTA WA.`;
@@ -303,10 +310,46 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
   }
 }
 
+async function handleIklan(env: Env, msg: TgMessage, arg: string) {
+  try {
+    if (/akun/i.test(arg)) {
+      const list = await akunIklan(env);
+      return send(env, msg.chat.id, `✅ Akun iklan kesambung:\n${list.map((a) => `• ${a.name} (${a.id}, ${a.currency})`).join("\n")}`, msg.message_id);
+    }
+    const p = parsePeriode(arg);
+    await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
+    await send(env, msg.chat.id, await laporan(env, p), msg.message_id);
+  } catch (e) {
+    await send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+  }
+}
+
+function chatLaporan(env: Env): number | null {
+  if (env.IKLAN_CHAT) return Number(env.IKLAN_CHAT);
+  const all = [...ids(env.TG_ALLOWED_CHATS)];
+  const c = all.find((x) => x.startsWith("-")) ?? all[0];
+  return c ? Number(c) : null;
+}
+
+async function laporanIklanTerjadwal(env: Env, senin: boolean) {
+  const chat = chatLaporan(env);
+  if (!chat || !env.META_ADS_TOKEN) return;
+  for (const p of senin ? (["yesterday", "last_7d"] as const) : (["yesterday"] as const)) {
+    try {
+      await send(env, chat, `🗞 Laporan iklan ${LABEL[p]}\n\n${await laporan(env, p)}`);
+    } catch (e) {
+      await send(env, chat, `❌ Laporan iklan ${LABEL[p]} gagal: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+}
+
 export default {
-  // Cron mingguan: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
-  async scheduled(_c: ScheduledController, env: Env) {
-    if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
+  // Cron harian 08:00 WIB: laporan iklan kemarin (+ mingguan tiap Senin).
+  // Senin juga perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
+  async scheduled(c: ScheduledController, env: Env) {
+    const senin = new Date(c.scheduledTime).getUTCDay() === 1;
+    if (senin && env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
+    await laporanIklanTerjadwal(env, senin);
   },
 
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
