@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
 import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
+import { arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG } from "./siap-posting";
 import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 
 export interface Env {
@@ -15,12 +16,14 @@ export interface Env {
   META_ADS_TOKEN?: string; // token iklan terpisah (ads_read/ads_management), diisi user di Cloudflare
   META_AD_ACCOUNT?: string; // opsional: act_xxx kalau mau batasi ke satu akun iklan
   IKLAN_CHAT?: string; // opsional: chat tujuan laporan iklan. Kosong = grup pertama di TG_ALLOWED_CHATS
+  GOOGLE_SA_JSON?: string; // kunci JSON akun robot Google (akses folder Drive konten)
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "iklan"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "iklan"];
+const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -49,7 +52,7 @@ type TgMessage = {
 };
 type TgCallback = { id: string; from: TgUser; data?: string; message?: TgMessage };
 type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback };
-type FlowParams = { u: TgUpdate; origin: string };
+type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" };
 
 const ids = (s?: string) =>
   new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -140,6 +143,7 @@ Di grup, mention aku atau reply pesanku buat negur/revisi.
 /posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG, FB & Threads
 /posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
 /caption <teks baru> : reply ke preview buat ganti caption
+/cekdrive : cek folder Drive 04 Siap Posting sekarang (otomatis tiap 30 menit juga)
 /akunmeta : cek akun IG, FB & Threads yang kesambung
 /iklan [hari ini|kemarin|7 hari|30 hari] : laporan iklan Meta + saran (cuma baca, nggak ngubah apa-apa)
 /iklan akun : cek akun iklan yang kesambung
@@ -154,10 +158,10 @@ function bolehApprove(env: Env, userId?: number) {
 
 const TG_MAX_FILE = 20 * 1024 * 1024; // bot Telegram cuma bisa ambil file <= 20 MB
 
-async function kirimPreview(env: Env, d: Draft, replyTo?: number) {
+async function kirimPreview(env: Env, d: Draft, replyTo?: number, catatan = "") {
   const r = await tg(env, "sendMessage", {
     chat_id: d.chatId,
-    text: `📝 Draft posting IG + FB + Threads\n\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
+    text: `📝 Draft posting IG + FB + Threads\n${catatan ? catatan + "\n" : ""}\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
     reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
     reply_markup: {
       inline_keyboard: [[
@@ -228,7 +232,10 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   await saveDraft(env, d);
   await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: m[1] === "ok" ? "Oke, lagi diposting..." : "Dibatalin." });
   if (q.message) await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id });
-  if (d.status === "batal") return send(env, d.chatId, "❌ Draft dibatalin, nggak diposting.", q.message?.message_id);
+  if (d.status === "batal") {
+    if (d.src === "drive" && d.driveFolderId) await arsipkan(env, d.driveFolderId, FOLDER_BATAL).catch(console.error);
+    return send(env, d.chatId, "❌ Draft dibatalin, nggak diposting.", q.message?.message_id);
+  }
 
   await send(env, d.chatId, "⏳ Lagi posting ke IG, FB & Threads. Video bisa makan beberapa menit.", q.message?.message_id);
   try {
@@ -239,7 +246,28 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
     d.status = "gagal";
   }
   await saveDraft(env, d);
+  if (d.status === "tayang" && d.src === "drive" && d.driveFolderId)
+    await arsipkan(env, d.driveFolderId, FOLDER_TAYANG).catch(console.error);
   await send(env, d.chatId, `Hasil posting:\n${d.hasil}`, q.message?.message_id);
+}
+
+// Grup Kantor PGV = chat id pertama di allowlist yang diawali "-".
+const CRON_DRIVE = "*/30 * * * *";
+const grupId = (env: Env) => Number([...ids(env.TG_ALLOWED_CHATS)].find((x) => x.startsWith("-")) ?? 0);
+
+async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
+  if (!env.GOOGLE_SA_JSON || !chatId) return 0;
+  return cekSiapPosting(env, {
+    chatId,
+    buatCaption: (topik) =>
+      askClaude(
+        env,
+        chatId,
+        `Tulis SATU caption siap posting IG, FB & Threads (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
+      ),
+    saveDraft: (d) => saveDraft(env, d),
+    kirimPreview: (d, catatan) => kirimPreview(env, d, undefined, catatan),
+  });
 }
 
 async function handle(env: Env, u: TgUpdate, origin: string) {
@@ -273,6 +301,15 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     if (cmd.cmd === "bantuan") return send(env, msg.chat.id, HELP, msg.message_id);
     if (cmd.cmd === "posting") return handlePosting(env, msg, cmd.arg);
     if (cmd.cmd === "caption") return handleCaption(env, msg, cmd.arg);
+    if (cmd.cmd === "cekdrive") {
+      if (!env.GOOGLE_SA_JSON) return send(env, msg.chat.id, "GOOGLE_SA_JSON belum diisi, bot belum bisa baca Drive.", msg.message_id);
+      try {
+        const n = await jalanCekDrive(env, msg.chat.id);
+        return send(env, msg.chat.id, n ? `Ketemu ${n} konten baru, preview-nya di atas 👆` : "Nggak ada konten baru di 04 Siap Posting.", msg.message_id);
+      } catch (e) {
+        return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+      }
+    }
     if (cmd.cmd === "akunmeta") {
       try {
         const a = await akunMeta(env);
@@ -344,12 +381,17 @@ async function laporanIklanTerjadwal(env: Env, senin: boolean) {
 }
 
 export default {
-  // Cron harian 08:00 WIB: laporan iklan kemarin (+ mingguan tiap Senin).
-  // Senin juga perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
   async scheduled(c: ScheduledController, env: Env) {
-    const senin = new Date(c.scheduledTime).getUTCDay() === 1;
-    if (senin && env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
-    await laporanIklanTerjadwal(env, senin);
+    // Tiap 30 menit: cek folder Drive 04 Siap Posting (di Workflow karena nulis caption pakai AI bisa lama).
+    if (c.cron === CRON_DRIVE) {
+      if (env.GOOGLE_SA_JSON)
+        await env.KONTEN_FLOW.create({ id: `drive-${c.scheduledTime}`, params: { job: "drive", origin: "https://konten.puncakgovillas.com" } });
+      return;
+    }
+    // Tiap hari 08:00 WIB: laporan iklan kemarin, Senin ditambah rekap 7 hari.
+    if (c.cron === CRON_IKLAN) return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
+    // Senin 08:00 WIB: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
+    if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
   },
 
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -388,7 +430,11 @@ export default {
 export class KontenFlow extends WorkflowEntrypoint<Env, FlowParams> {
   async run(event: WorkflowEvent<FlowParams>, step: WorkflowStep) {
     await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "15 minutes" }, async () => {
-      await handle(this.env, event.payload.u, event.payload.origin ?? "https://konten.puncakgovillas.com");
+      if (event.payload.job === "drive") {
+        await jalanCekDrive(this.env);
+        return "ok";
+      }
+      if (event.payload.u) await handle(this.env, event.payload.u, event.payload.origin ?? "https://konten.puncakgovillas.com");
       return "ok";
     });
   }

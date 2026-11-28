@@ -55,3 +55,12 @@ Batas: file maks 20 MB (batas download bot Telegram). Meta ngambil file lewat `/
 ### Threads
 
 Isi secret `THREADS_TOKEN` (token user Threads dengan izin threads_basic & threads_content_publish). Kalau ada, `/posting` juga tayang di Threads: hashtag dibuang dan caption dipotong ke 500 karakter. Token diperpanjang otomatis tiap Senin lewat cron dan versi terbarunya disimpan di KV.
+
+## Posting dari Google Drive (04 Siap Posting)
+
+1. Bikin service account Google (Drive API aktif), simpan isi kunci JSON sebagai secret `GOOGLE_SA_JSON`.
+2. Share folder "Karyawan AI - Konten & Sosmed" ke email service account itu sebagai Editor.
+3. Taruh tiap konten di subfolder `04 Siap Posting/<nama konten>/`: foto/video + (opsional) Google Doc / .txt caption. Kalau nggak ada caption, AI yang nulis dari nama folder.
+4. Tiap 30 menit (atau `/cekdrive`) bot kirim preview ke grup. ✅ = posting lalu folder pindah ke `Sudah Tayang`; ❌ = pindah ke `Batal`.
+
+Media dari Drive di-stream langsung ke Meta/Threads, jadi nggak kena batas 20 MB Telegram.
