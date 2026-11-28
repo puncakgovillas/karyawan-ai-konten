@@ -4,10 +4,10 @@ compatibility_date = "2026-11-01"
 compatibility_flags = ["nodejs_compat"]
 
 # KV buat dedupe update_id & ingatan singkat per chat.
-# Bikin dulu: npx wrangler kv namespace create KONTEN_KV  -> tempel id-nya di bawah.
+# Namespace KONTEN_KV (dibikin di dashboard Cloudflare).
 [[kv_namespaces]]
 binding = "KONTEN_KV"
-id = "GANTI_DENGAN_ID_KV"
+id = "cc18ee4547aa44b69aeb7159ef1eb813"
 
 # Secret (isi pakai: npx wrangler secret put NAMA):
 #   TG_BOT_TOKEN, TG_WEBHOOK_SECRET, TG_ALLOWED_CHATS, TG_ALLOWED_USERS (opsional), ANTHROPIC_API_KEY
