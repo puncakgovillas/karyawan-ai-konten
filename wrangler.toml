@@ -17,3 +17,6 @@ id = "cc18ee4547aa44b69aeb7159ef1eb813"
 name = "karyawan-ai-konten-flow"
 binding = "KONTEN_FLOW"
 class_name = "KontenFlow"
+
+[triggers]
+crons = ["0 1 * * 1"] # Senin 08:00 WIB: perpanjang token Threads

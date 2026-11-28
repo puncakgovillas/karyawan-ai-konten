@@ -51,3 +51,7 @@ Cloudflare Workers + KV: gratis di paket free. Claude API: bayar per pemakaian (
 4. Bot kirim preview + tombol. Cuma Yunus yang bisa pencet ✅; baru setelah itu diposting ke IG (Reels kalau video) dan Halaman FB.
 
 Batas: file maks 20 MB (batas download bot Telegram). Meta ngambil file lewat `/media/<id>?sig=...` yang ditandatangani, jadi token bot nggak pernah keluar.
+
+### Threads
+
+Isi secret `THREADS_TOKEN` (token user Threads dengan izin threads_basic & threads_content_publish). Kalau ada, `/posting` juga tayang di Threads: hashtag dibuang dan caption dipotong ke 500 karakter. Token diperpanjang otomatis tiap Senin lewat cron dan versi terbarunya disimpan di KV.

@@ -8,6 +8,7 @@ export interface PubEnv {
   TG_BOT_TOKEN: string;
   TG_WEBHOOK_SECRET: string;
   META_TOKEN?: string;
+  THREADS_TOKEN?: string; // token Threads (beda dari META_TOKEN), diperpanjang otomatis & disimpan di KV
   KONTEN_KV: KVNamespace;
 }
 
@@ -120,14 +121,86 @@ async function postFB(a: Akun, d: Draft, mediaUrl: string) {
   return `https://www.facebook.com/${r.post_id ?? r.id}`;
 }
 
-/** Posting ke IG & FB. Hasil tiap platform dilaporin terpisah biar satu gagal nggak ngebatalin yang lain. */
-export async function publish(env: PubEnv, d: Draft, origin: string): Promise<string> {
-  const a = await akunMeta(env);
-  const mediaUrl = `${origin}/media/${d.id}?sig=${await mediaSig(env, d.id)}`;
-  const out: string[] = [];
-  for (const [nama, fn] of [["Instagram", postIG], ["Facebook", postFB]] as const) {
+// ---------- Threads ----------
+const THREADS = "https://graph.threads.net/v1.0";
+
+async function threadsApi(path: string, params: Record<string, string>, method = "POST") {
+  const q = new URLSearchParams(params);
+  const base = path === "refresh_access_token" ? "https://graph.threads.net" : THREADS;
+  const r = method === "GET" ? await fetch(`${base}/${path}?${q}`) : await fetch(`${base}/${path}`, { method, body: q });
+  const j = await r.json<any>();
+  if (j.error) throw new Error(`Threads: ${j.error.message}`);
+  return j;
+}
+
+async function hash12(s: string) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return [...new Uint8Array(d)].slice(0, 6).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Token Threads cuma berlaku 60 hari. Simpan versi terbaru di KV dan perpanjang kalau umurnya > 7 hari.
+ * Kalau user ganti secret THREADS_TOKEN, versi di KV dibuang.
+ */
+export async function threadsToken(env: PubEnv, paksaRefresh = false): Promise<string> {
+  if (!env.THREADS_TOKEN) throw new Error("THREADS_TOKEN belum diisi di Cloudflare.");
+  const src = await hash12(env.THREADS_TOKEN);
+  const saved = JSON.parse((await env.KONTEN_KV.get("threads:token")) ?? "null") as { token: string; at: number; src: string } | null;
+  let cur = saved && saved.src === src ? saved : { token: env.THREADS_TOKEN, at: 0, src };
+  if (paksaRefresh || Date.now() - cur.at > 7 * 864e5) {
     try {
-      out.push(`✅ ${nama}: ${await fn(a, d, mediaUrl)}`);
+      const r = await threadsApi("refresh_access_token", { grant_type: "th_refresh_token", access_token: cur.token }, "GET");
+      cur = { token: r.access_token, at: Date.now(), src };
+      await env.KONTEN_KV.put("threads:token", JSON.stringify(cur));
+    } catch (e) {
+      console.error("refresh token Threads gagal", e); // token lama mungkin masih berlaku
+    }
+  }
+  return cur.token;
+}
+
+export async function akunThreads(env: PubEnv) {
+  const t = await threadsToken(env);
+  return (await threadsApi("me", { fields: "username", access_token: t }, "GET")).username as string;
+}
+
+// Threads maks 500 karakter & cuma 1 tag; buang hashtag lalu potong.
+function captionThreads(c: string) {
+  const bersih = c.replace(/(^|\s)#[\p{L}\p{N}_]+/gu, "").replace(/\n{3,}/g, "\n\n").trim();
+  return bersih.length > 500 ? bersih.slice(0, 497).trimEnd() + "..." : bersih;
+}
+
+async function postThreads(env: PubEnv, d: Draft, mediaUrl: string) {
+  const t = await threadsToken(env);
+  const params: Record<string, string> = { text: captionThreads(d.caption), access_token: t };
+  if (d.kind === "photo") Object.assign(params, { media_type: "IMAGE", image_url: mediaUrl });
+  else Object.assign(params, { media_type: "VIDEO", video_url: mediaUrl });
+  const c = await threadsApi("me/threads", params);
+  for (let i = 0; i < 48; i++) {
+    const s = await threadsApi(c.id, { fields: "status,error_message", access_token: t }, "GET");
+    if (s.status === "FINISHED") break;
+    if (s.status === "ERROR" || s.status === "EXPIRED") throw new Error(`Threads nolak media (${s.error_message ?? s.status}).`);
+    await sleep(d.kind === "photo" ? 3_000 : 10_000);
+  }
+  const p = await threadsApi("me/threads_publish", { creation_id: c.id, access_token: t });
+  const link = await threadsApi(p.id, { fields: "permalink", access_token: t }, "GET").catch(() => ({}));
+  return (link as any).permalink ?? `Threads post id ${p.id}`;
+}
+
+/** Posting ke IG, FB & Threads. Hasil tiap platform dilaporin terpisah biar satu gagal nggak ngebatalin yang lain. */
+export async function publish(env: PubEnv, d: Draft, origin: string): Promise<string> {
+  const mediaUrl = `${origin}/media/${d.id}?sig=${await mediaSig(env, d.id)}`;
+  let akun: Promise<Akun> | undefined;
+  const meta = () => (akun ??= akunMeta(env));
+  const tujuan: [string, () => Promise<string>][] = [
+    ["Instagram", async () => postIG(await meta(), d, mediaUrl)],
+    ["Facebook", async () => postFB(await meta(), d, mediaUrl)],
+  ];
+  if (env.THREADS_TOKEN) tujuan.push(["Threads", () => postThreads(env, d, mediaUrl)]);
+  const out: string[] = [];
+  for (const [nama, fn] of tujuan) {
+    try {
+      out.push(`✅ ${nama}: ${await fn()}`);
     } catch (e) {
       out.push(`❌ ${nama}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400));
     }

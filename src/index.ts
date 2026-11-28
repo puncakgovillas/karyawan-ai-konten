@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
-import { akunMeta, getDraft, publish, saveDraft, serveMedia, type Draft } from "./publisher";
+import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 
 export interface Env {
   TG_BOT_TOKEN: string;
@@ -10,6 +10,7 @@ export interface Env {
   TG_ALLOWED_USERS?: string; // opsional: user id yang boleh merintah, dipisah koma
   ANTHROPIC_API_KEY: string;
   META_TOKEN?: string; // token pengguna sistem Meta (IG + FB), diisi user di Cloudflare
+  THREADS_TOKEN?: string; // token Threads, diisi user di Cloudflare
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
@@ -132,10 +133,10 @@ const HELP = `Halo, aku PGV Konten 👋
 /tulis <topik> : tulis paket konten (script video, carousel, post panjang, thread, caption)
 /konten <apa aja> : tanya / suruh apa aja soal konten
 Di grup, mention aku atau reply pesanku buat negur/revisi.
-/posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG & FB
+/posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG, FB & Threads
 /posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
 /caption <teks baru> : reply ke preview buat ganti caption
-/akunmeta : cek akun IG & FB yang kesambung
+/akunmeta : cek akun IG, FB & Threads yang kesambung
 /id : lihat chat ID`;
 
 // Yang boleh pencet ✅ Posting: TG_ALLOWED_USERS, atau kalau kosong, id chat pribadi di TG_ALLOWED_CHATS.
@@ -150,11 +151,11 @@ const TG_MAX_FILE = 20 * 1024 * 1024; // bot Telegram cuma bisa ambil file <= 20
 async function kirimPreview(env: Env, d: Draft, replyTo?: number) {
   const r = await tg(env, "sendMessage", {
     chat_id: d.chatId,
-    text: `📝 Draft posting IG + FB\n\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
+    text: `📝 Draft posting IG + FB + Threads\n\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
     reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
     reply_markup: {
       inline_keyboard: [[
-        { text: "✅ Posting IG + FB", callback_data: `pub:ok:${d.id}` },
+        { text: "✅ Posting IG + FB + Threads", callback_data: `pub:ok:${d.id}` },
         { text: "❌ Batal", callback_data: `pub:no:${d.id}` },
       ]],
     },
@@ -179,7 +180,7 @@ async function handlePosting(env: Env, msg: TgMessage, arg: string) {
     caption = await askClaude(
       env,
       msg.chat.id,
-      `Tulis SATU caption siap posting IG & FB (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${auto[1] || "villa PuncakGoVillas"}. Balas caption-nya saja tanpa pengantar.`,
+      `Tulis SATU caption siap posting IG, FB & Threads (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${auto[1] || "villa PuncakGoVillas"}. Balas caption-nya saja tanpa pengantar.`,
     );
   }
   if (!caption) return send(env, msg.chat.id, "Caption-nya kosong. Tulis setelah /posting, atau pakai /posting buatin: <topik>.", msg.message_id);
@@ -223,7 +224,7 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   if (q.message) await tg(env, "editMessageReplyMarkup", { chat_id: q.message.chat.id, message_id: q.message.message_id });
   if (d.status === "batal") return send(env, d.chatId, "❌ Draft dibatalin, nggak diposting.", q.message?.message_id);
 
-  await send(env, d.chatId, "⏳ Lagi posting ke IG & FB. Video bisa makan beberapa menit.", q.message?.message_id);
+  await send(env, d.chatId, "⏳ Lagi posting ke IG, FB & Threads. Video bisa makan beberapa menit.", q.message?.message_id);
   try {
     d.hasil = await publish(env, d, origin);
     d.status = d.hasil.includes("✅") ? "tayang" : "gagal";
@@ -269,9 +270,15 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     if (cmd.cmd === "akunmeta") {
       try {
         const a = await akunMeta(env);
-        return send(env, msg.chat.id, `✅ Kesambung\nHalaman FB: ${a.pageName}\nInstagram: ${a.igUser ? "@" + a.igUser : "belum kesambung"}`, msg.message_id);
+        await send(env, msg.chat.id, `✅ Meta kesambung\nHalaman FB: ${a.pageName}\nInstagram: ${a.igUser ? "@" + a.igUser : "belum kesambung"}`, msg.message_id);
       } catch (e) {
-        return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+        await send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+      }
+      if (!env.THREADS_TOKEN) return send(env, msg.chat.id, "Threads: THREADS_TOKEN belum diisi.");
+      try {
+        return send(env, msg.chat.id, `✅ Threads kesambung: @${await akunThreads(env)}`);
+      } catch (e) {
+        return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`);
       }
     }
     if (!cmd.arg) return send(env, msg.chat.id, `Tulis sesuatu setelah /${cmd.cmd} ya.\n\n${HELP}`, msg.message_id);
@@ -297,6 +304,11 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
 }
 
 export default {
+  // Cron mingguan: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
+  async scheduled(_c: ScheduledController, env: Env) {
+    if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
+  },
+
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
