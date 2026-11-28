@@ -19,4 +19,7 @@ binding = "KONTEN_FLOW"
 class_name = "KontenFlow"
 
 [triggers]
-crons = ["0 1 * * 1"] # Senin 08:00 WIB: perpanjang token Threads
+crons = [
+  "0 1 * * MON",   # Senin 08:00 WIB: perpanjang token Threads
+  "*/30 * * * *",  # cek folder Drive 04 Siap Posting (harus sama dengan CRON_DRIVE di index.ts)
+]

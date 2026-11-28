@@ -2,6 +2,8 @@
 // Alur: Yunus kirim foto/video ke bot dengan caption "/posting <caption>" -> bot kirim preview
 // + tombol. Cuma user yang diizinkan yang bisa pencet ✅, baru konten diposting.
 
+import { downloadFile } from "./drive";
+
 const GRAPH = "https://graph.facebook.com/v23.0";
 
 export interface PubEnv {
@@ -9,6 +11,7 @@ export interface PubEnv {
   TG_WEBHOOK_SECRET: string;
   META_TOKEN?: string;
   THREADS_TOKEN?: string; // token Threads (beda dari META_TOKEN), diperpanjang otomatis & disimpan di KV
+  GOOGLE_SA_JSON?: string;
   KONTEN_KV: KVNamespace;
 }
 
@@ -20,6 +23,9 @@ export type Draft = {
   chatId: number;
   status: "menunggu" | "proses" | "tayang" | "batal" | "gagal";
   hasil?: string;
+  src?: "tg" | "drive"; // asal media; default Telegram
+  mime?: string;
+  driveFolderId?: string; // subfolder di 04 Siap Posting
 };
 
 export const draftKey = (id: string) => `post:${id}`;
@@ -50,6 +56,12 @@ export async function serveMedia(env: PubEnv, id: string, sig: string | null): P
   if (!sig || sig !== (await mediaSig(env, id))) return new Response("forbidden", { status: 403 });
   const d = await getDraft(env, id);
   if (!d) return new Response("not found", { status: 404 });
+  if (d.src === "drive") {
+    const r = await downloadFile(env, d.fileId);
+    return new Response(r.body, {
+      headers: { "content-type": d.mime ?? (d.kind === "photo" ? "image/jpeg" : "video/mp4"), "cache-control": "no-store" },
+    });
+  }
   const f = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/getFile`, {
     method: "POST",
     headers: { "content-type": "application/json" },
