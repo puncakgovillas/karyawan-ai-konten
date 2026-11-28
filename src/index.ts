@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
+import { driveSiap, driveToken, googleLoginUrl, simpanLoginGoogle } from "./drive";
 import { arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG } from "./siap-posting";
 import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 
@@ -12,13 +13,15 @@ export interface Env {
   ANTHROPIC_API_KEY: string;
   META_TOKEN?: string; // token pengguna sistem Meta (IG + FB), diisi user di Cloudflare
   THREADS_TOKEN?: string; // token Threads, diisi user di Cloudflare
-  GOOGLE_SA_JSON?: string; // kunci JSON akun robot Google (akses folder Drive konten)
+  GOOGLE_CLIENT_ID?: string; // OAuth client Google (akses Drive atas nama Yunus)
+  GOOGLE_CLIENT_SECRET?: string;
+  EDITOR_KEY?: string; // kunci buat mesin editor (GitHub Actions) minta token Drive
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive"];
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -138,6 +141,7 @@ Di grup, mention aku atau reply pesanku buat negur/revisi.
 /posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG, FB & Threads
 /posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
 /caption <teks baru> : reply ke preview buat ganti caption
+/sambungdrive : sambungin Google Drive (sekali aja)
 /cekdrive : cek folder Drive 04 Siap Posting sekarang (otomatis tiap 30 menit juga)
 /akunmeta : cek akun IG, FB & Threads yang kesambung
 /id : lihat chat ID`;
@@ -249,7 +253,7 @@ const CRON_DRIVE = "*/30 * * * *";
 const grupId = (env: Env) => Number([...ids(env.TG_ALLOWED_CHATS)].find((x) => x.startsWith("-")) ?? 0);
 
 async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
-  if (!env.GOOGLE_SA_JSON || !chatId) return 0;
+  if (!chatId || !(await driveSiap(env))) return 0;
   return cekSiapPosting(env, {
     chatId,
     buatCaption: (topik) =>
@@ -294,8 +298,21 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     if (cmd.cmd === "bantuan") return send(env, msg.chat.id, HELP, msg.message_id);
     if (cmd.cmd === "posting") return handlePosting(env, msg, cmd.arg);
     if (cmd.cmd === "caption") return handleCaption(env, msg, cmd.arg);
+    if (cmd.cmd === "sambungdrive") {
+      if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, "Cuma Yunus yang bisa sambungin Drive.", msg.message_id);
+      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET)
+        return send(env, msg.chat.id, "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum diisi di Cloudflare.", msg.message_id);
+      const state = crypto.randomUUID();
+      await env.KONTEN_KV.put(`google:state:${state}`, String(msg.chat.id), { expirationTtl: 15 * 60 });
+      return send(
+        env,
+        msg.chat.id,
+        `Klik link ini, login pakai akun Google yang punya folder Drive konten, terus Izinkan (berlaku 15 menit):\n${origin}/google/login?state=${state}`,
+        msg.message_id,
+      );
+    }
     if (cmd.cmd === "cekdrive") {
-      if (!env.GOOGLE_SA_JSON) return send(env, msg.chat.id, "GOOGLE_SA_JSON belum diisi, bot belum bisa baca Drive.", msg.message_id);
+      if (!(await driveSiap(env))) return send(env, msg.chat.id, "Drive belum disambungin. Ketik /sambungdrive dulu.", msg.message_id);
       try {
         const n = await jalanCekDrive(env, msg.chat.id);
         return send(env, msg.chat.id, n ? `Ketemu ${n} konten baru, preview-nya di atas 👆` : "Nggak ada konten baru di 04 Siap Posting.", msg.message_id);
@@ -344,7 +361,7 @@ export default {
   async scheduled(c: ScheduledController, env: Env) {
     // Tiap 30 menit: cek folder Drive 04 Siap Posting (di Workflow karena nulis caption pakai AI bisa lama).
     if (c.cron === CRON_DRIVE) {
-      if (env.GOOGLE_SA_JSON)
+      if (await driveSiap(env))
         await env.KONTEN_FLOW.create({ id: `drive-${c.scheduledTime}`, params: { job: "drive", origin: "https://konten.puncakgovillas.com" } });
       return;
     }
@@ -375,6 +392,38 @@ export default {
       // Jawaban AI bisa > 30 detik (batas waitUntil), jadi dikerjain di Workflow.
       await env.KONTEN_FLOW.create({ id: `upd-${u.update_id}`, params: { u, origin: url.origin } });
       return new Response("ok");
+    }
+
+    if (req.method === "GET" && url.pathname === "/google/login") {
+      const state = url.searchParams.get("state") ?? "";
+      if (!(await env.KONTEN_KV.get(`google:state:${state}`))) return new Response("Link kadaluarsa, ketik /sambungdrive lagi.", { status: 403 });
+      return Response.redirect(googleLoginUrl(env, url.origin, state), 302);
+    }
+
+    if (req.method === "GET" && url.pathname === "/google/callback") {
+      const state = url.searchParams.get("state") ?? "";
+      const chat = await env.KONTEN_KV.get(`google:state:${state}`);
+      if (!chat) return new Response("Link kadaluarsa, ketik /sambungdrive lagi.", { status: 403 });
+      await env.KONTEN_KV.delete(`google:state:${state}`);
+      const html = (t: string) => new Response(`<meta name=viewport content="width=device-width"><h2>${t}</h2>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      try {
+        await simpanLoginGoogle(env, url.origin, url.searchParams.get("code") ?? "");
+      } catch (e) {
+        return html(`❌ ${e instanceof Error ? e.message : String(e)}`);
+      }
+      ctx.waitUntil(send(env, Number(chat), "✅ Google Drive udah nyambung. Coba /cekdrive."));
+      return html("✅ Google Drive udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
+    }
+
+    // Mesin editor (GitHub Actions) minta access token Drive. Dilindungi EDITOR_KEY.
+    if (req.method === "POST" && url.pathname === "/google/token") {
+      const key = req.headers.get("x-editor-key") ?? "";
+      if (!env.EDITOR_KEY || key !== env.EDITOR_KEY) return new Response("forbidden", { status: 403 });
+      try {
+        return Response.json({ access_token: await driveToken(env) });
+      } catch (e) {
+        return Response.json({ error: e instanceof Error ? e.message : String(e) }, { status: 503 });
+      }
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/media/"))
