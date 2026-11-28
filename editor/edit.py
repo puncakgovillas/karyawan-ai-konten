@@ -1,0 +1,293 @@
+"""Editor otomatis PGV: ambil bahan mentah dari Drive "03 Bahan Mentah", edit ringan, taruh di "04 Siap Posting".
+
+Jalan di GitHub Actions (ada ffmpeg). Token Drive diminta ke Worker konten (POST /google/token, kunci EDITOR_KEY),
+jadi file hasil edit di-upload atas nama akun Google Yunus.
+
+Struktur yang dibaca:
+  03 Bahan Mentah/
+    logo.png                (opsional) ditempel di pojok kanan atas
+    Musik/*.mp3             (opsional) musik latar video, dipilih acak, volume pelan
+    <Nama Konten>/          satu subfolder = satu konten
+      foto/video mentah
+      caption (Google Doc / .txt, opsional) -> ikut dicopy ke 04 Siap Posting
+      hook.txt (opsional)   teks besar di 3 detik pertama video / di foto pertama
+Setelah diedit, subfolder pindah ke "03 Bahan Mentah/Sudah Diedit". Kalau gagal, namanya dikasih awalan "[GAGAL] ".
+"""
+
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import textwrap
+from pathlib import Path
+
+import requests
+from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+
+BAHAN_ID = "1AO0nGW3OJGQ1a6mV3kfKJkarsxbga08k"
+SIAP_ID = "1aCr88qGCAHK3bjgvvtRw3upZl7pejmK8"
+SELESAI = "Sudah Diedit"
+MUSIK = "Musik"
+GAGAL = "[GAGAL] "
+FOLDER = "application/vnd.google-apps.folder"
+DOC = "application/vnd.google-apps.document"
+FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+
+W, H = 1080, 1920  # video vertikal 9:16
+PW, PH = 1080, 1350  # foto feed 4:5
+MAX_DETIK = 45
+
+WORKER = os.environ.get("WORKER_URL", "https://konten.puncakgovillas.com")
+API = "https://www.googleapis.com/drive/v3"
+UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
+
+_token = None
+
+
+def token():
+    global _token
+    if not _token:
+        r = requests.post(f"{WORKER}/google/token", headers={"x-editor-key": os.environ["EDITOR_KEY"]}, timeout=30)
+        j = r.json()
+        if "access_token" not in j:
+            sys.exit(f"Gagal ambil token Drive dari Worker: {j.get('error', r.status_code)}")
+        _token = j["access_token"]
+    return _token
+
+
+def drive(method, path, **kw):
+    r = requests.request(method, f"{API}/{path}", headers={"Authorization": f"Bearer {token()}"}, timeout=120, **kw)
+    if not r.ok:
+        raise RuntimeError(f"Drive {r.status_code}: {r.text[:200]}")
+    return r
+
+
+def children(folder_id):
+    out, page = [], None
+    while True:
+        params = {
+            "q": f"'{folder_id}' in parents and trashed = false",
+            "fields": "nextPageToken,files(id,name,mimeType,size,parents)",
+            "pageSize": 200,
+            "orderBy": "name",
+        }
+        if page:
+            params["pageToken"] = page
+        j = drive("GET", "files", params=params).json()
+        out += j["files"]
+        page = j.get("nextPageToken")
+        if not page:
+            return out
+
+
+def folder(parent, name):
+    for f in children(parent):
+        if f["mimeType"] == FOLDER and f["name"] == name:
+            return f["id"]
+    meta = {"name": name, "mimeType": FOLDER, "parents": [parent]}
+    return drive("POST", "files", json=meta).json()["id"]
+
+
+def download(f, dest: Path):
+    with requests.get(
+        f"{API}/files/{f['id']}", params={"alt": "media"}, headers={"Authorization": f"Bearer {token()}"}, stream=True, timeout=600
+    ) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as out:
+            for chunk in r.iter_content(1 << 20):
+                out.write(chunk)
+    return dest
+
+
+def upload(path: Path, parent, mime):
+    """Resumable upload biar video gede aman."""
+    meta = {"name": path.name, "parents": [parent]}
+    r = requests.post(
+        UPLOAD,
+        params={"uploadType": "resumable"},
+        headers={"Authorization": f"Bearer {token()}", "X-Upload-Content-Type": mime},
+        json=meta,
+        timeout=60,
+    )
+    r.raise_for_status()
+    with open(path, "rb") as fh:
+        r2 = requests.put(r.headers["Location"], data=fh, headers={"Content-Type": mime}, timeout=1800)
+    r2.raise_for_status()
+
+
+def move(file_id, old_parent, new_parent):
+    drive("PATCH", f"files/{file_id}", params={"addParents": new_parent, "removeParents": old_parent}, json={})
+
+
+def rename(file_id, name):
+    drive("PATCH", f"files/{file_id}", json={"name": name})
+
+
+def read_text(f):
+    if f["mimeType"] == DOC:
+        return drive("GET", f"files/{f['id']}/export", params={"mimeType": "text/plain"}).text.strip()
+    return drive("GET", f"files/{f['id']}", params={"alt": "media"}).text.strip()
+
+
+def run(cmd):
+    if cmd[0] == "ffmpeg":
+        cmd = [cmd[0], "-hide_banner", "-loglevel", "error", *cmd[1:]]
+    subprocess.run(cmd, check=True)
+
+
+def durasi(p: Path) -> float:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(p)], capture_output=True, text=True
+    ).stdout
+    return float(json.loads(out)["format"].get("duration", 0) or 0)
+
+
+def punya_audio(p: Path) -> bool:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", str(p)],
+        capture_output=True,
+        text=True,
+    ).stdout
+    return bool(out.strip())
+
+
+# ---------- video ----------
+def edit_video(klip: list[Path], kerja: Path, logo: Path | None, musik: Path | None, hook: str) -> Path:
+    jatah = max(3.0, MAX_DETIK / len(klip))  # bagi rata durasi maksimal ke tiap klip
+    norm = []
+    for i, k in enumerate(klip):
+        o = kerja / f"n{i}.mp4"
+        t = min(durasi(k) or jatah, jatah)
+        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,eq=contrast=1.05:saturation=1.1,format=yuv420p"
+        cmd = ["ffmpeg", "-y", "-i", str(k)]
+        if not punya_audio(k):
+            cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
+        cmd += ["-t", f"{t:.2f}", "-vf", vf, "-map", "0:v:0", "-map", "0:a:0" if punya_audio(k) else "1:a:0"]
+        cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-ar", "44100", "-ac", "2", "-shortest", str(o)]
+        run(cmd)
+        norm.append(o)
+
+    daftar = kerja / "list.txt"
+    daftar.write_text("".join(f"file '{p}'\n" for p in norm))
+    gabung = kerja / "gabung.mp4"
+    run(["ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", str(daftar), "-c", "copy", str(gabung)])
+
+    inputs = ["-i", str(gabung)]
+    vchain, achain = "[0:v]", "[0:a]"
+    filters = []
+    if logo:
+        inputs += ["-i", str(logo)]
+        filters.append(f"[1:v]scale=200:-1[lg];{vchain}[lg]overlay=W-w-40:60[v1]")
+        vchain = "[v1]"
+    if hook:
+        tf = kerja / "hook.txt"
+        tf.write_text(textwrap.fill(hook, 18))
+        filters.append(
+            f"{vchain}drawtext=fontfile={FONT}:textfile={tf}:expansion=none:fontsize=68:line_spacing=12:fontcolor=white:box=1:boxcolor=black@0.55:"
+            f"boxborderw=24:x=(w-text_w)/2:y=h*0.18:enable='lt(t,3)'[v2]"
+        )
+        vchain = "[v2]"
+    if musik:
+        idx = len(inputs) // 2
+        inputs += ["-stream_loop", "-1", "-i", str(musik)]
+        filters.append(f"[{idx}:a]volume=0.25[m];{achain}[m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a1]")
+        achain = "[a1]"
+
+    hasil = kerja / "hasil_reels.mp4"
+    cmd = ["ffmpeg", "-y", *inputs]
+    if filters:
+        cmd += ["-filter_complex", ";".join(filters)]
+    cmd += ["-map", vchain if filters and vchain != "[0:v]" else "0:v", "-map", achain if achain != "[0:a]" else "0:a"]
+    cmd += ["-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(hasil)]
+    run(cmd)
+    return hasil
+
+
+# ---------- foto ----------
+def edit_foto(src: Path, dest: Path, logo: Path | None, hook: str):
+    im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+    im = ImageOps.fit(im, (PW, PH), Image.LANCZOS, centering=(0.5, 0.5))
+    im = Image.blend(im, ImageOps.autocontrast(im, cutoff=1), 0.5)  # rapihin kontras, nggak lebay
+    im = ImageEnhance.Color(im).enhance(1.08)
+    if logo:
+        lg = Image.open(logo).convert("RGBA")
+        lg.thumbnail((200, 200))
+        im.paste(lg, (PW - lg.width - 40, 40), lg)
+    if hook:
+        d = ImageDraw.Draw(im)
+        font = ImageFont.truetype(FONT, 64)
+        hook = textwrap.fill(hook, 24)
+        box = d.multiline_textbbox((0, 0), hook, font=font, align="center")
+        tw, th = box[2] - box[0], box[3] - box[1]
+        x, y = (PW - tw) // 2, int(PH * 0.78)
+        overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+        ImageDraw.Draw(overlay).rectangle((x - 30, y - 20, x + tw + 30, y + th + 30), fill=(0, 0, 0, 140))
+        im = Image.alpha_composite(im.convert("RGBA"), overlay).convert("RGB")
+        ImageDraw.Draw(im).multiline_text((x, y), hook, font=font, fill="white", align="center")
+    im.save(dest, "JPEG", quality=92)
+
+
+def proses(konten, logo, musik_list, selesai_id):
+    nama = konten["name"]
+    isi = children(konten["id"])
+    video = [f for f in isi if f["mimeType"].startswith("video/")]
+    foto = [f for f in isi if f["mimeType"].startswith("image/")]
+    if not video and not foto:
+        print(f"- {nama}: belum ada foto/video, dilewatin")
+        return
+    teks = [f for f in isi if f["mimeType"] in (DOC, "text/plain")]
+    hook_f = next((f for f in teks if f["name"].lower().startswith("hook")), None)
+    hook = read_text(hook_f)[:80] if hook_f else ""
+    caption_f = [f for f in teks if f is not hook_f]
+
+    print(f"- {nama}: {len(video)} video, {len(foto)} foto", flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        kerja = Path(tmp)
+        hasil = []
+        if video:
+            klip = [download(f, kerja / f"v{i}{Path(f['name']).suffix or '.mp4'}") for i, f in enumerate(video)]
+            musik = download(random.choice(musik_list), kerja / "musik.mp3") if musik_list else None
+            hasil.append((edit_video(klip, kerja, logo, musik, hook), "video/mp4"))
+        for i, f in enumerate(foto):
+            src = download(f, kerja / f"f{i}{Path(f['name']).suffix or '.jpg'}")
+            out = kerja / f"hasil_foto_{i + 1:02d}.jpg"
+            edit_foto(src, out, logo, hook if i == 0 else "")
+            hasil.append((out, "image/jpeg"))
+
+        tujuan = folder(SIAP_ID, nama)
+        for path, mime in hasil:
+            upload(path, tujuan, mime)
+        for c in caption_f:
+            drive("POST", f"files/{c['id']}/copy", json={"name": c["name"], "parents": [tujuan]})
+    move(konten["id"], BAHAN_ID, selesai_id)
+    print(f"  ✅ {nama}: {len(hasil)} file hasil edit di 04 Siap Posting")
+
+
+def main():
+    isi = children(BAHAN_ID)
+    selesai_id = folder(BAHAN_ID, SELESAI)
+    logo_f = next((f for f in isi if f["name"].lower().startswith("logo") and f["mimeType"].startswith("image/")), None)
+    musik_dir = next((f for f in isi if f["mimeType"] == FOLDER and f["name"] == MUSIK), None)
+    musik_list = [f for f in children(musik_dir["id"]) if f["mimeType"].startswith("audio/")] if musik_dir else []
+
+    with tempfile.TemporaryDirectory() as tmp:
+        logo = download(logo_f, Path(tmp) / "logo.png") if logo_f else None
+        konten = [
+            f
+            for f in isi
+            if f["mimeType"] == FOLDER and f["name"] not in (SELESAI, MUSIK) and not f["name"].startswith(GAGAL)
+        ]
+        if not konten:
+            print("Nggak ada bahan baru.")
+        for k in konten:
+            try:
+                proses(k, logo, musik_list, selesai_id)
+            except Exception as e:  # satu konten gagal jangan ngeblok yang lain
+                print(f"  ❌ {k['name']}: {e}", flush=True)
+                rename(k["id"], GAGAL + k["name"])
+
+
+if __name__ == "__main__":
+    main()

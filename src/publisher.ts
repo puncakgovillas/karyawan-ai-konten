@@ -11,7 +11,8 @@ export interface PubEnv {
   TG_WEBHOOK_SECRET: string;
   META_TOKEN?: string;
   THREADS_TOKEN?: string; // token Threads (beda dari META_TOKEN), diperpanjang otomatis & disimpan di KV
-  GOOGLE_SA_JSON?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   KONTEN_KV: KVNamespace;
 }
 

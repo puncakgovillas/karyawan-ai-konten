@@ -1,8 +1,11 @@
-// Akses Google Drive pakai service account ("akun robot").
-// Secret GOOGLE_SA_JSON = isi file kunci JSON service account. Folder Drive harus di-share ke email robot itu.
+// Akses Google Drive atas nama akun Google Yunus (OAuth).
+// Kenapa bukan service account: akun robot nggak punya kuota penyimpanan, jadi nggak bisa upload
+// hasil edit ke "My Drive" biasa. Refresh token disimpan di KV lewat /sambungdrive (lihat index.ts).
+// Secret: GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET (OAuth client tipe Web application).
 
 export interface DriveEnv {
-  GOOGLE_SA_JSON?: string;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
   KONTEN_KV: KVNamespace;
 }
 
@@ -10,54 +13,52 @@ export type DriveFile = { id: string; name: string; mimeType: string; size?: str
 
 const DRIVE = "https://www.googleapis.com/drive/v3";
 const FOLDER = "application/vnd.google-apps.folder";
+export const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
+const KV_REFRESH = "google:refresh";
 
-const b64url = (b: ArrayBuffer | Uint8Array | string) => {
-  const bytes = typeof b === "string" ? new TextEncoder().encode(b) : new Uint8Array(b as ArrayBuffer);
-  let s = "";
-  for (const x of bytes) s += String.fromCharCode(x);
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-};
-
-function pemToDer(pem: string) {
-  const b = atob(pem.replace(/-----[^-]+-----/g, "").replace(/\s+/g, ""));
-  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+export async function driveSiap(env: DriveEnv) {
+  return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && (await env.KONTEN_KV.get(KV_REFRESH)));
 }
 
-/** Access token OAuth (berlaku 1 jam), di-cache di KV 50 menit. */
-export async function driveToken(env: DriveEnv): Promise<string> {
-  if (!env.GOOGLE_SA_JSON) throw new Error("GOOGLE_SA_JSON belum diisi di Cloudflare.");
-  const cached = await env.KONTEN_KV.get("drive:token");
-  if (cached) return cached;
+export function googleLoginUrl(env: DriveEnv, origin: string, state: string) {
+  const q = new URLSearchParams({
+    client_id: env.GOOGLE_CLIENT_ID ?? "",
+    redirect_uri: `${origin}/google/callback`,
+    response_type: "code",
+    scope: DRIVE_SCOPE,
+    access_type: "offline",
+    prompt: "consent",
+    state,
+  });
+  return `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
+}
 
-  const sa = JSON.parse(env.GOOGLE_SA_JSON) as { client_email: string; private_key: string };
-  const now = Math.floor(Date.now() / 1000);
-  const head = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
-  const claim = b64url(
-    JSON.stringify({
-      iss: sa.client_email,
-      scope: "https://www.googleapis.com/auth/drive",
-      aud: "https://oauth2.googleapis.com/token",
-      iat: now,
-      exp: now + 3600,
-    }),
-  );
-  const key = await crypto.subtle.importKey(
-    "pkcs8",
-    pemToDer(sa.private_key),
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(`${head}.${claim}`));
+async function tokenReq(env: DriveEnv, params: Record<string, string>) {
   const r = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion: `${head}.${claim}.${b64url(sig)}`,
-    }),
+    body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID ?? "", client_secret: env.GOOGLE_CLIENT_SECRET ?? "", ...params }),
   });
   const j = await r.json<any>();
-  if (!j.access_token) throw new Error(`Google nolak akun robot: ${j.error_description ?? j.error ?? r.status}`);
+  if (!j.access_token) throw new Error(`Google nolak: ${j.error_description ?? j.error ?? r.status}`);
+  return j as { access_token: string; refresh_token?: string; expires_in: number };
+}
+
+/** Tuker kode login jadi refresh token, simpan di KV. */
+export async function simpanLoginGoogle(env: DriveEnv, origin: string, code: string) {
+  const j = await tokenReq(env, { grant_type: "authorization_code", code, redirect_uri: `${origin}/google/callback` });
+  if (!j.refresh_token) throw new Error("Google nggak ngasih refresh token. Hapus akses PGV Bot di akun Google kamu, terus /sambungdrive lagi.");
+  await env.KONTEN_KV.put(KV_REFRESH, j.refresh_token);
+  await env.KONTEN_KV.put("drive:token", j.access_token, { expirationTtl: 50 * 60 });
+}
+
+/** Access token (berlaku 1 jam), di-cache di KV 50 menit. */
+export async function driveToken(env: DriveEnv): Promise<string> {
+  const cached = await env.KONTEN_KV.get("drive:token");
+  if (cached) return cached;
+  const refresh = await env.KONTEN_KV.get(KV_REFRESH);
+  if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !refresh)
+    throw new Error("Drive belum disambungin. Ketik /sambungdrive di grup.");
+  const j = await tokenReq(env, { grant_type: "refresh_token", refresh_token: refresh });
   await env.KONTEN_KV.put("drive:token", j.access_token, { expirationTtl: 50 * 60 });
   return j.access_token;
 }

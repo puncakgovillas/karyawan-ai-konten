@@ -58,9 +58,19 @@ Isi secret `THREADS_TOKEN` (token user Threads dengan izin threads_basic & threa
 
 ## Posting dari Google Drive (04 Siap Posting)
 
-1. Bikin service account Google (Drive API aktif), simpan isi kunci JSON sebagai secret `GOOGLE_SA_JSON`.
-2. Share folder "Karyawan AI - Konten & Sosmed" ke email service account itu sebagai Editor.
+1. Google Cloud: aktifin Drive API, OAuth consent screen (External, status **In production** biar token nggak kadaluarsa 7 hari), bikin OAuth client tipe **Web application** dengan redirect URI `https://konten.puncakgovillas.com/google/callback`.
+2. Simpan `GOOGLE_CLIENT_ID` & `GOOGLE_CLIENT_SECRET` sebagai secret Worker, lalu ketik `/sambungdrive` di Telegram dan login. Refresh token disimpan di KV.
+   (Bukan service account: akun robot nggak punya kuota penyimpanan, jadi nggak bisa upload hasil edit ke My Drive.)
 3. Taruh tiap konten di subfolder `04 Siap Posting/<nama konten>/`: foto/video + (opsional) Google Doc / .txt caption. Kalau nggak ada caption, AI yang nulis dari nama folder.
 4. Tiap 30 menit (atau `/cekdrive`) bot kirim preview ke grup. ✅ = posting lalu folder pindah ke `Sudah Tayang`; ❌ = pindah ke `Batal`.
 
 Media dari Drive di-stream langsung ke Meta/Threads, jadi nggak kena batas 20 MB Telegram.
+
+## Editor otomatis (03 Bahan Mentah -> 04 Siap Posting)
+
+GitHub Actions `.github/workflows/editor.yml` jalan tiap 2 jam (atau manual lewat tab Actions > Run workflow).
+- Video: dipotong (total maks 45 detik), digabung, jadi vertikal 9:16, teks hook 3 detik pertama (`hook.txt`), logo, musik latar acak dari `03 Bahan Mentah/Musik`.
+- Foto: crop 4:5, kontras & warna dirapihin, logo, teks hook di foto pertama.
+- Hasil di-upload ke `04 Siap Posting/<nama konten>`, caption ikut dicopy, folder bahan pindah ke `Sudah Diedit`. Gagal = folder dikasih awalan `[GAGAL] `.
+
+Butuh: secret repo `EDITOR_KEY` = secret Worker `EDITOR_KEY` (string acak bikinan sendiri), dan Drive udah disambung via `/sambungdrive`.

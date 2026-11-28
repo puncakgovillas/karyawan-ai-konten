@@ -1,0 +1,31 @@
+name: Editor konten otomatis
+
+# Ambil bahan dari Drive "03 Bahan Mentah", edit ringan (ffmpeg/Pillow), taruh di "04 Siap Posting".
+# Bot Telegram yang ngirim preview & nunggu ✅ sebelum posting.
+on:
+  schedule:
+    - cron: "15 */2 * * *" # tiap 2 jam
+  workflow_dispatch: {}
+
+concurrency:
+  group: editor
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  edit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core
+      - run: pip install -q -r editor/requirements.txt
+      - run: python editor/edit.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
