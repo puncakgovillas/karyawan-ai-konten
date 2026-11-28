@@ -76,13 +76,28 @@ type Akun = { pageId: string; pageName: string; pageToken: string; igId?: string
 
 export async function akunMeta(env: PubEnv): Promise<Akun> {
   if (!env.META_TOKEN) throw new Error("META_TOKEN belum diisi di Cloudflare.");
-  const j = await graph(
-    "me/accounts",
-    { fields: "id,name,access_token,instagram_business_account{id,username}", access_token: env.META_TOKEN },
-    "GET",
-  );
-  const p = j.data?.[0];
-  if (!p) throw new Error("Token nggak punya akses ke Halaman FB mana pun. Cek langkah Tetapkan Aset.");
+  const t = env.META_TOKEN;
+  const fields = "id,name,access_token,instagram_business_account{id,username}";
+  let p = (await graph("me/accounts", { fields, access_token: t }, "GET")).data?.[0];
+
+  // Cadangan buat pengguna sistem: kadang me/accounts kosong walau Halaman udah ditetapkan.
+  if (!p) {
+    const me = await graph("me", { fields: "id", access_token: t }, "GET");
+    const ap = await graph(`${me.id}/assigned_pages`, { fields: "id,name", access_token: t }, "GET").catch(() => null);
+    const pg = ap?.data?.[0];
+    if (pg) p = await graph(pg.id, { fields, access_token: t }, "GET");
+  }
+
+  if (!p) {
+    // Diagnosa: izin apa aja yang beneran ada di token (nama izin doang, bukan rahasia).
+    const perms = await graph("me/permissions", { access_token: t }, "GET").catch(() => null);
+    const ok = (perms?.data ?? []).filter((x: any) => x.status === "granted").map((x: any) => x.permission);
+    throw new Error(
+      `Token nggak bisa lihat Halaman FB mana pun.\nIzin di token ini: ${ok.length ? ok.join(", ") : "(nggak kebaca)"}\n` +
+        "Pastiin token-nya yang buat konten (ada pages_show_list), bukan token iklan.",
+    );
+  }
+  if (!p.access_token) throw new Error(`Halaman ${p.name} ketemu, tapi token Halaman nggak keluar. Cek izin pages_manage_posts.`);
   return {
     pageId: p.id,
     pageName: p.name,
