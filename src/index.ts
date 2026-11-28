@@ -62,6 +62,12 @@ async function send(env: Env, chatId: number, text: string, replyTo?: number) {
   }
 }
 
+// Telegram cuma nerima huruf, angka, _ dan - di secret_token, jadi kirim hash-nya.
+async function tgSecretToken(env: Env) {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(env.TG_WEBHOOK_SECRET));
+  return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 let botUsername: string | undefined;
 async function getBotUsername(env: Env) {
   if (!botUsername) botUsername = (await tg(env, "getMe", {})).result?.username;
@@ -177,7 +183,7 @@ export default {
       if (url.searchParams.get("key") !== env.TG_WEBHOOK_SECRET) return new Response("forbidden", { status: 403 });
       const r = await tg(env, "setWebhook", {
         url: `${url.origin}/tg`,
-        secret_token: env.TG_WEBHOOK_SECRET,
+        secret_token: await tgSecretToken(env),
         allowed_updates: ["message", "callback_query"],
         drop_pending_updates: true,
       });
@@ -185,7 +191,7 @@ export default {
     }
 
     if (req.method === "POST" && url.pathname === "/tg") {
-      if (req.headers.get("X-Telegram-Bot-Api-Secret-Token") !== env.TG_WEBHOOK_SECRET)
+      if (req.headers.get("X-Telegram-Bot-Api-Secret-Token") !== (await tgSecretToken(env)))
         return new Response("forbidden", { status: 403 });
       const u = (await req.json()) as TgUpdate;
       const seenKey = `upd:${u.update_id}`;
