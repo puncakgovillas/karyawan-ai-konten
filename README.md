@@ -1,0 +1,44 @@
+# PGV Konten (bot Telegram karyawan AI konten)
+
+Bot Telegram buat grup "Kantor PGV". Jalan 24 jam di Cloudflare Workers.
+
+Perintah:
+- `/ide <brief>` buat ide + angle + hook + referensi viral (pakai web search)
+- `/tulis <topik>` buat paket konten: script video, carousel, post panjang, thread, caption
+- `/konten <apa aja>` buat pertanyaan atau suruhan bebas
+- Di grup: mention `@username_bot` atau reply pesan bot buat negur/revisi
+- `/id` buat lihat chat ID (buat ngisi allowlist)
+
+Bot ini **nggak bisa posting** ke sosmed. Posting nanti lewat Publisher dengan tombol approve.
+
+## Setup (sekali aja)
+
+1. Telegram: chat @BotFather, `/newbot`, simpan token-nya (jangan dikirim ke chat mana pun). Privacy mode biarin ON.
+2. Masukin bot ke grup "Kantor PGV".
+3. Di laptop, di folder repo ini:
+   ```
+   npm install
+   npx wrangler login
+   npx wrangler kv namespace create KONTEN_KV
+   ```
+   Tempel `id` yang keluar ke `wrangler.toml` (ganti `GANTI_DENGAN_ID_KV`).
+4. Isi secret (tiap perintah nanya nilainya, ketik/tempel di terminal):
+   ```
+   npx wrangler secret put TG_BOT_TOKEN        # token dari BotFather
+   npx wrangler secret put TG_WEBHOOK_SECRET   # kata acak bebas, huruf & angka, min 16 karakter
+   npx wrangler secret put ANTHROPIC_API_KEY   # key dari console.anthropic.com
+   npx wrangler secret put TG_ALLOWED_CHATS    # isi sementara 0, nanti diganti
+   ```
+5. Deploy: `npx wrangler deploy`. Catat URL-nya, misal `https://karyawan-ai-konten.<akun>.workers.dev`.
+6. Pasang webhook: buka di browser `https://<url-worker>/tg/setup?key=<TG_WEBHOOK_SECRET>`, harus muncul `"ok":true`.
+7. Ketik `/id` di chat pribadi bot dan di grup. Bot balas Chat ID + User ID.
+8. Isi allowlist: `npx wrangler secret put TG_ALLOWED_CHATS` dengan `<chat id pribadi>,<chat id grup>` (chat id grup biasanya diawali `-100`).
+   Opsional: `npx wrangler secret put TG_ALLOWED_USERS` dengan User ID lo, biar cuma lo yang bisa merintah.
+
+Selesai. Coba di grup: `/ide promo weekend CH Ambarita`.
+
+## Update data villa
+Edit `src/knowledge.ts`, lalu `npx wrangler deploy` lagi. Bot cuma boleh pakai fakta dari file itu.
+
+## Biaya
+Cloudflare Workers + KV: gratis di paket free. Claude API: bayar per pemakaian (model Opus 5.5, effort medium, web search max 5 per jawaban).

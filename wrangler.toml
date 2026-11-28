@@ -1,0 +1,13 @@
+name = "karyawan-ai-konten"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# KV buat dedupe update_id & ingatan singkat per chat.
+# Bikin dulu: npx wrangler kv namespace create KONTEN_KV  -> tempel id-nya di bawah.
+[[kv_namespaces]]
+binding = "KONTEN_KV"
+id = "GANTI_DENGAN_ID_KV"
+
+# Secret (isi pakai: npx wrangler secret put NAMA):
+#   TG_BOT_TOKEN, TG_WEBHOOK_SECRET, TG_ALLOWED_CHATS, TG_ALLOWED_USERS (opsional), ANTHROPIC_API_KEY
