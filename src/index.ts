@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
 
 export interface Env {
@@ -8,6 +9,7 @@ export interface Env {
   TG_ALLOWED_USERS?: string; // opsional: user id yang boleh merintah, dipisah koma
   ANTHROPIC_API_KEY: string;
   KONTEN_KV: KVNamespace;
+  KONTEN_FLOW: Workflow<{ u: TgUpdate }>;
 }
 
 const MODEL = "claude-opus-5-5";
@@ -198,10 +200,20 @@ export default {
       const seenKey = `upd:${u.update_id}`;
       if (await env.KONTEN_KV.get(seenKey)) return new Response("ok");
       await env.KONTEN_KV.put(seenKey, "1", { expirationTtl: 60 * 60 * 24 });
-      ctx.waitUntil(handle(env, u));
+      // Jawaban AI bisa > 30 detik (batas waitUntil), jadi dikerjain di Workflow.
+      await env.KONTEN_FLOW.create({ id: `upd-${u.update_id}`, params: { u } });
       return new Response("ok");
     }
 
     return new Response("PGV Konten aktif");
   },
 };
+
+export class KontenFlow extends WorkflowEntrypoint<Env, { u: TgUpdate }> {
+  async run(event: WorkflowEvent<{ u: TgUpdate }>, step: WorkflowStep) {
+    await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "10 minutes" }, async () => {
+      await handle(this.env, event.payload.u);
+      return "ok";
+    });
+  }
+}
