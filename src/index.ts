@@ -171,7 +171,8 @@ async function handle(env: Env, u: TgUpdate) {
     await send(env, msg.chat.id, await askClaude(env, msg.chat.id, prompt), msg.message_id);
   } catch (e) {
     console.error(e);
-    await send(env, msg.chat.id, "Maaf, lagi error nyambung ke AI. Coba lagi bentar ya.", msg.message_id);
+    const detail = e instanceof Anthropic.APIError ? `${e.status ?? ""} ${e.message}` : String(e);
+    await send(env, msg.chat.id, `Maaf, lagi error nyambung ke AI. Coba lagi bentar ya.\n\nDetail: ${detail.slice(0, 300)}`, msg.message_id);
   }
 }
 
