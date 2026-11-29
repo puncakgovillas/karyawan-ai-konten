@@ -2,7 +2,9 @@
 // Alur: Yunus kirim foto/video ke bot dengan caption "/posting <caption>" -> bot kirim preview
 // + tombol. Cuma user yang diizinkan yang bisa pencet ✅, baru konten diposting.
 
-import { downloadFile } from "./drive";
+import { downloadFile, youtubeSiap } from "./drive";
+import { postYouTube } from "./youtube";
+import { postTikTok, tiktokSiap, tiktokMode } from "./tiktok";
 
 const GRAPH = "https://graph.facebook.com/v23.0";
 
@@ -13,6 +15,11 @@ export interface PubEnv {
   THREADS_TOKEN?: string; // token Threads (beda dari META_TOKEN), diperpanjang otomatis & disimpan di KV
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
+  YOUTUBE_PRIVACY?: string; // public (default) | unlisted | private
+  TIKTOK_CLIENT_KEY?: string;
+  TIKTOK_CLIENT_SECRET?: string;
+  TIKTOK_MODE?: string; // "draft" (default: masuk inbox TikTok, Yunus tinggal posting di HP) | "langsung"
+  TIKTOK_FOTO?: string; // "1" kalau domain konten.puncakgovillas.com udah diverifikasi di TikTok (wajib buat posting foto)
   KONTEN_KV: KVNamespace;
 }
 
@@ -58,20 +65,35 @@ export async function serveMedia(env: PubEnv, id: string, sig: string | null, id
   if (!sig || sig !== (await mediaSig(env, id))) return new Response("forbidden", { status: 403 });
   const d = await getDraft(env, id);
   if (!d) return new Response("not found", { status: 404 });
+  try {
+    const m = await ambilMedia(env, d, idx);
+    return new Response(m.body, { headers: { "content-type": m.mime, "cache-control": "no-store" } });
+  } catch (e) {
+    return new Response(e instanceof Error ? e.message : "gagal", { status: 502 });
+  }
+}
+
+/** Ambil isi file draft langsung (dipakai juga buat upload ke YouTube & TikTok). size = null kalau nggak ketahuan. */
+export async function ambilMedia(env: PubEnv, d: Draft, idx = 0): Promise<{ body: ReadableStream; mime: string; size: number | null }> {
+  let r: Response;
+  let mime: string;
   if (d.src === "drive") {
     const it = d.items?.[idx] ?? { fileId: d.fileId, mime: d.mime ?? (d.kind === "photo" ? "image/jpeg" : "video/mp4") };
-    const r = await downloadFile(env, it.fileId);
-    return new Response(r.body, { headers: { "content-type": it.mime, "cache-control": "no-store" } });
+    r = await downloadFile(env, it.fileId);
+    mime = it.mime;
+  } else {
+    const f = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/getFile`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file_id: d.fileId }),
+    }).then((r) => r.json<any>());
+    if (!f.ok) throw new Error("file gagal diambil dari Telegram");
+    r = await fetch(`https://api.telegram.org/file/bot${env.TG_BOT_TOKEN}/${f.result.file_path}`);
+    mime = d.kind === "photo" ? "image/jpeg" : "video/mp4";
   }
-  const f = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/getFile`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ file_id: d.fileId }),
-  }).then((r) => r.json<any>());
-  if (!f.ok) return new Response("file gagal diambil", { status: 502 });
-  const r = await fetch(`https://api.telegram.org/file/bot${env.TG_BOT_TOKEN}/${f.result.file_path}`);
-  const type = d.kind === "photo" ? "image/jpeg" : "video/mp4";
-  return new Response(r.body, { headers: { "content-type": type, "cache-control": "no-store" } });
+  if (!r.ok || !r.body) throw new Error(`file gagal diambil (${r.status})`);
+  const len = Number(r.headers.get("content-length"));
+  return { body: r.body, mime, size: len > 0 ? len : null };
 }
 
 async function graph(path: string, params: Record<string, string>, method = "POST") {
@@ -270,23 +292,43 @@ async function postThreads(env: PubEnv, d: Draft, mediaUrl: string, urls: string
   return (link as any).permalink ?? `Threads post id ${p.id}`;
 }
 
-/** Posting ke IG, FB & Threads. Hasil tiap platform dilaporin terpisah biar satu gagal nggak ngebatalin yang lain. */
+type Tujuan = { nama: string; label: string; jalan: (mediaUrl: string, urls: string[]) => Promise<string> };
+
+/** Platform yang bakal dipakai buat draft ini (dipakai juga di teks preview, biar Yunus tahu sebelum ✅). */
+export async function daftarTujuan(env: PubEnv, d: Draft): Promise<Tujuan[]> {
+  let akun: Promise<Akun> | undefined;
+  const meta = () => (akun ??= akunMeta(env));
+  const t: Tujuan[] = [
+    { nama: "Instagram", label: "IG", jalan: async (u, us) => postIG(await meta(), d, u, us) },
+    { nama: "Facebook", label: "FB", jalan: async (u, us) => postFB(await meta(), d, u, us) },
+  ];
+  if (env.THREADS_TOKEN) t.push({ nama: "Threads", label: "Threads", jalan: (u, us) => postThreads(env, d, u, us) });
+  // YouTube cuma video (Shorts kalau vertikal & <= 3 menit).
+  if (d.kind === "video" && (await youtubeSiap(env))) t.push({ nama: "YouTube", label: "YouTube", jalan: () => postYouTube(env, d) });
+  const fotoTikTok = d.kind !== "video" && env.TIKTOK_FOTO === "1" && (d.kind === "photo" || !(d.items ?? []).some((i) => isVid(i.mime)));
+  if ((d.kind === "video" || fotoTikTok) && (await tiktokSiap(env)))
+    t.push({
+      nama: "TikTok",
+      label: tiktokMode(env) === "draft" ? "TikTok (draft)" : "TikTok",
+      jalan: (u, us) => postTikTok(env, d, d.kind === "carousel" ? us : [u]),
+    });
+  return t;
+}
+
+export async function labelTujuan(env: PubEnv, d: Draft) {
+  return (await daftarTujuan(env, d)).map((t) => t.label).join(" + ");
+}
+
+/** Posting ke semua platform. Hasil tiap platform dilaporin terpisah biar satu gagal nggak ngebatalin yang lain. */
 export async function publish(env: PubEnv, d: Draft, origin: string): Promise<string> {
   const mediaUrl = `${origin}/media/${d.id}?sig=${await mediaSig(env, d.id)}`;
   const urls = (d.items ?? []).map((_, i) => `${mediaUrl}&i=${i}`);
-  let akun: Promise<Akun> | undefined;
-  const meta = () => (akun ??= akunMeta(env));
-  const tujuan: [string, () => Promise<string>][] = [
-    ["Instagram", async () => postIG(await meta(), d, mediaUrl, urls)],
-    ["Facebook", async () => postFB(await meta(), d, mediaUrl, urls)],
-  ];
-  if (env.THREADS_TOKEN) tujuan.push(["Threads", () => postThreads(env, d, mediaUrl, urls)]);
   const out: string[] = [];
-  for (const [nama, fn] of tujuan) {
+  for (const t of await daftarTujuan(env, d)) {
     try {
-      out.push(`✅ ${nama}: ${await fn()}`);
+      out.push(`✅ ${t.nama}: ${await t.jalan(mediaUrl, urls)}`);
     } catch (e) {
-      out.push(`❌ ${nama}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400));
+      out.push(`❌ ${t.nama}: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400));
     }
   }
   return out.join("\n");

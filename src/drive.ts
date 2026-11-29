@@ -20,12 +20,18 @@ export async function driveSiap(env: DriveEnv) {
   return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && (await env.KONTEN_KV.get(KV_REFRESH)));
 }
 
-export function googleLoginUrl(env: DriveEnv, origin: string, state: string) {
+// YouTube boleh beda akun Google dari Drive, jadi refresh token-nya disimpan terpisah.
+export const YOUTUBE_SCOPE = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly";
+export type Layanan = "drive" | "youtube";
+const KV_REFRESH_OF: Record<Layanan, string> = { drive: KV_REFRESH, youtube: "youtube:refresh" };
+const KV_TOKEN_OF: Record<Layanan, string> = { drive: "drive:token", youtube: "youtube:token" };
+
+export function googleLoginUrl(env: DriveEnv, origin: string, state: string, layanan: Layanan = "drive") {
   const q = new URLSearchParams({
     client_id: env.GOOGLE_CLIENT_ID ?? "",
     redirect_uri: `${origin}/google/callback`,
     response_type: "code",
-    scope: DRIVE_SCOPE,
+    scope: layanan === "youtube" ? YOUTUBE_SCOPE : DRIVE_SCOPE,
     access_type: "offline",
     prompt: "consent",
     state,
@@ -44,23 +50,30 @@ async function tokenReq(env: DriveEnv, params: Record<string, string>) {
 }
 
 /** Tuker kode login jadi refresh token, simpan di KV. */
-export async function simpanLoginGoogle(env: DriveEnv, origin: string, code: string) {
+export async function simpanLoginGoogle(env: DriveEnv, origin: string, code: string, layanan: Layanan = "drive") {
   const j = await tokenReq(env, { grant_type: "authorization_code", code, redirect_uri: `${origin}/google/callback` });
-  if (!j.refresh_token) throw new Error("Google nggak ngasih refresh token. Hapus akses PGV Bot di akun Google kamu, terus /sambungdrive lagi.");
-  await env.KONTEN_KV.put(KV_REFRESH, j.refresh_token);
-  await env.KONTEN_KV.put("drive:token", j.access_token, { expirationTtl: 50 * 60 });
+  if (!j.refresh_token)
+    throw new Error(`Google nggak ngasih refresh token. Hapus akses PGV Bot di akun Google kamu, terus /sambung${layanan} lagi.`);
+  await env.KONTEN_KV.put(KV_REFRESH_OF[layanan], j.refresh_token);
+  await env.KONTEN_KV.put(KV_TOKEN_OF[layanan], j.access_token, { expirationTtl: 50 * 60 });
 }
 
 /** Access token (berlaku 1 jam), di-cache di KV 50 menit. */
-export async function driveToken(env: DriveEnv): Promise<string> {
-  const cached = await env.KONTEN_KV.get("drive:token");
+export async function googleToken(env: DriveEnv, layanan: Layanan): Promise<string> {
+  const cached = await env.KONTEN_KV.get(KV_TOKEN_OF[layanan]);
   if (cached) return cached;
-  const refresh = await env.KONTEN_KV.get(KV_REFRESH);
+  const refresh = await env.KONTEN_KV.get(KV_REFRESH_OF[layanan]);
   if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET || !refresh)
-    throw new Error("Drive belum disambungin. Ketik /sambungdrive di grup.");
+    throw new Error(`${layanan === "drive" ? "Drive" : "YouTube"} belum disambungin. Ketik /sambung${layanan} di grup.`);
   const j = await tokenReq(env, { grant_type: "refresh_token", refresh_token: refresh });
-  await env.KONTEN_KV.put("drive:token", j.access_token, { expirationTtl: 50 * 60 });
+  await env.KONTEN_KV.put(KV_TOKEN_OF[layanan], j.access_token, { expirationTtl: 50 * 60 });
   return j.access_token;
+}
+
+export const driveToken = (env: DriveEnv) => googleToken(env, "drive");
+
+export async function youtubeSiap(env: DriveEnv) {
+  return !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET && (await env.KONTEN_KV.get(KV_REFRESH_OF.youtube)));
 }
 
 async function api(env: DriveEnv, path: string, init: RequestInit = {}) {

@@ -44,7 +44,7 @@ Edit `src/knowledge.ts`, lalu `npx wrangler deploy` lagi. Bot cuma boleh pakai f
 ## Biaya
 Cloudflare Workers + KV: gratis di paket free. Claude API: bayar per pemakaian (model Opus 5.5, effort medium, web search max 5 per jawaban).
 
-## Publisher IG + FB
+## Publisher IG + FB + Threads + YouTube + TikTok
 
 1. Bikin token pengguna sistem Meta (Business Settings > Pengguna Sistem, masa berlaku "Tidak pernah", izin: instagram_basic, instagram_content_publish, pages_show_list, pages_read_engagement, pages_manage_posts, business_management).
 2. Simpan sebagai secret `META_TOKEN` di Worker. Cek pakai `/akunmeta` di Telegram.
@@ -56,6 +56,27 @@ Batas: file maks 20 MB (batas download bot Telegram). Meta ngambil file lewat `/
 ### Threads
 
 Isi secret `THREADS_TOKEN` (token user Threads dengan izin threads_basic & threads_content_publish). Kalau ada, `/posting` juga tayang di Threads: hashtag dibuang dan caption dipotong ke 500 karakter. Token diperpanjang otomatis tiap Senin lewat cron dan versi terbarunya disimpan di KV.
+
+### YouTube Shorts
+
+1. Di Google Cloud project `pgv-bot`: aktifin **YouTube Data API v3**, terus di OAuth consent screen tambah scope `youtube.upload` & `youtube.readonly`.
+2. Ketik `/sambungyoutube` di grup, login pakai akun Google yang pegang channel PuncakGoVillas, pilih channel-nya, Izinkan.
+3. Draft **video** yang di-✅ ikut di-upload ke YouTube (judul = baris pertama caption + `#Shorts`, deskripsi = caption, kategori Travel & Events). Video vertikal <= 3 menit otomatis jadi Shorts.
+4. Opsional var `YOUTUBE_PRIVACY` = `public` (default) / `unlisted` / `private`.
+
+Catatan: selama project Google belum lolos audit YouTube API (form "YouTube API Services - Audit and Quota Extension"), YouTube ngunci video hasil upload API jadi **Private**. Bot ngelaporin itu di hasil posting. Kuota default 10.000 unit/hari = ~6 video/hari.
+
+### TikTok
+
+1. Bikin app di developers.tiktok.com, tambah produk **Login Kit** + **Content Posting API** (centang Direct Post kalau mau mode langsung). Scope: `user.info.basic`, `video.upload`, `video.publish`.
+2. Redirect URI: `https://konten.puncakgovillas.com/tiktok/callback`. Terms: `/terms`, Privacy: `/privacy`.
+3. Isi secret `TIKTOK_CLIENT_KEY` & `TIKTOK_CLIENT_SECRET`, terus ketik `/sambungtiktok` di grup.
+4. Mode (`TIKTOK_MODE`):
+   - `draft` (default): video yang di-✅ masuk **inbox TikTok** akun PGV. Buka app TikTok > notifikasi, tambah sound, Posting. Jalan walau app belum diaudit.
+   - `langsung`: langsung tayang. Sebelum app lolos audit TikTok, video dikunci "Hanya saya".
+5. Foto/carousel ke TikTok cuma kalau `TIKTOK_FOTO=1` (domain `konten.puncakgovillas.com` harus diverifikasi dulu di app TikTok, karena TikTok narik foto dari URL).
+
+`/akun` ngecek semua akun yang kesambung (IG, FB, Threads, YouTube, TikTok). Preview di grup nyebut platform mana aja yang bakal dipakai sebelum kamu pencet ✅.
 
 ## Posting dari Google Drive (04 Siap Posting)
 
