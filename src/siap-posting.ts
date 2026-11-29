@@ -33,16 +33,20 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     const media = isi.filter(isMedia);
     if (!media.length) continue; // folder masih kosong / lagi diupload, cek lagi nanti
 
-    // Kalau ada video, utamakan video (Reels). Kalau nggak, foto pertama.
-    const pilih = media.find((f) => f.mimeType.startsWith("video/")) ?? media[0];
+    // Ada video -> Reels pakai video pertama. Cuma foto: 1 foto = post biasa, 2+ foto = carousel (maks 10).
+    const video = media.find((f) => f.mimeType.startsWith("video/"));
+    const foto = media.filter((f) => f.mimeType.startsWith("image/")).slice(0, 10);
+    const carousel = !video && foto.length >= 2;
+    const pilih = video ?? foto[0];
     const capFile = isi.find(isCaption);
     let caption = capFile ? await readText(env, capFile) : "";
     if (!caption) caption = await deps.buatCaption(folder.name);
 
     const d: Draft = {
       id: crypto.randomUUID().slice(0, 8),
-      kind: pilih.mimeType.startsWith("video/") ? "video" : "photo",
+      kind: carousel ? "carousel" : video ? "video" : "photo",
       fileId: pilih.id,
+      items: carousel ? foto.map((f) => ({ fileId: f.id, mime: f.mimeType })) : undefined,
       caption: caption.slice(0, 2200),
       chatId: deps.chatId,
       status: "menunggu",
@@ -53,11 +57,12 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     await deps.saveDraft(d);
     await env.KONTEN_KV.put(seenKey, d.id, { expirationTtl: 60 * 60 * 24 * 90 });
 
-    const lain = media.length - 1;
+    const dipakai = carousel ? foto.length : 1;
+    const lain = media.length - dipakai;
     const catatan =
       `📁 Dari Drive: 04 Siap Posting / ${folder.name}\n` +
-      `🎞 File: ${pilih.name}` +
-      (lain > 0 ? `\n(${lain} file lain di folder ini belum dipakai; carousel nyusul)` : "") +
+      (carousel ? `🖼 Carousel ${foto.length} foto` : `🎞 File: ${pilih.name}`) +
+      (lain > 0 ? `\n(${lain} file lain di folder ini nggak dipakai)` : "") +
       `\nhttps://drive.google.com/drive/folders/${folder.id}`;
     await deps.kirimPreview(d, catatan);
     n++;

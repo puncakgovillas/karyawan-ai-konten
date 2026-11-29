@@ -18,8 +18,9 @@ export interface PubEnv {
 
 export type Draft = {
   id: string;
-  kind: "photo" | "video";
-  fileId: string;
+  kind: "photo" | "video" | "carousel";
+  fileId: string; // carousel: file pertama
+  items?: { fileId: string; mime: string }[]; // carousel (Drive): maks 10 foto/video
   caption: string;
   chatId: number;
   status: "menunggu" | "proses" | "tayang" | "batal" | "gagal";
@@ -53,15 +54,14 @@ export async function mediaSig(env: PubEnv, id: string) {
   return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 32);
 }
 
-export async function serveMedia(env: PubEnv, id: string, sig: string | null): Promise<Response> {
+export async function serveMedia(env: PubEnv, id: string, sig: string | null, idx = 0): Promise<Response> {
   if (!sig || sig !== (await mediaSig(env, id))) return new Response("forbidden", { status: 403 });
   const d = await getDraft(env, id);
   if (!d) return new Response("not found", { status: 404 });
   if (d.src === "drive") {
-    const r = await downloadFile(env, d.fileId);
-    return new Response(r.body, {
-      headers: { "content-type": d.mime ?? (d.kind === "photo" ? "image/jpeg" : "video/mp4"), "cache-control": "no-store" },
-    });
+    const it = d.items?.[idx] ?? { fileId: d.fileId, mime: d.mime ?? (d.kind === "photo" ? "image/jpeg" : "video/mp4") };
+    const r = await downloadFile(env, it.fileId);
+    return new Response(r.body, { headers: { "content-type": it.mime, "cache-control": "no-store" } });
   }
   const f = await fetch(`https://api.telegram.org/bot${env.TG_BOT_TOKEN}/getFile`, {
     method: "POST",
@@ -122,8 +122,36 @@ export async function akunMeta(env: PubEnv): Promise<Akun> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-async function postIG(a: Akun, d: Draft, mediaUrl: string) {
+const isVid = (mime: string) => mime.startsWith("video/");
+
+async function tungguIG(a: Akun, id: string) {
+  for (let i = 0; i < 48; i++) {
+    const s = await graph(id, { fields: "status_code", access_token: a.pageToken }, "GET");
+    if (s.status_code === "FINISHED") return;
+    if (s.status_code === "ERROR" || s.status_code === "EXPIRED") throw new Error(`IG nolak media (${s.status_code}).`);
+    await sleep(10_000);
+  }
+  throw new Error("IG kelamaan proses media.");
+}
+
+async function postIG(a: Akun, d: Draft, mediaUrl: string, urls: string[] = []) {
   if (!a.igId) throw new Error("IG belum kesambung ke Halaman FB ini.");
+  if (d.kind === "carousel") {
+    const anak: string[] = [];
+    for (const [i, it] of (d.items ?? []).entries()) {
+      const p: Record<string, string> = { is_carousel_item: "true", access_token: a.pageToken };
+      if (isVid(it.mime)) Object.assign(p, { media_type: "VIDEO", video_url: urls[i] });
+      else p.image_url = urls[i];
+      const c = await graph(`${a.igId}/media`, p);
+      await tungguIG(a, c.id);
+      anak.push(c.id);
+    }
+    const c = await graph(`${a.igId}/media`, { media_type: "CAROUSEL", children: anak.join(","), caption: d.caption, access_token: a.pageToken });
+    await tungguIG(a, c.id);
+    const p = await graph(`${a.igId}/media_publish`, { creation_id: c.id, access_token: a.pageToken });
+    const link = await graph(p.id, { fields: "permalink", access_token: a.pageToken }, "GET").catch(() => ({}));
+    return (link as any).permalink ?? `IG post id ${p.id}`;
+  }
   const params: Record<string, string> = { caption: d.caption, access_token: a.pageToken };
   if (d.kind === "photo") params.image_url = mediaUrl;
   else Object.assign(params, { media_type: "REELS", video_url: mediaUrl, share_to_feed: "true" });
@@ -141,7 +169,19 @@ async function postIG(a: Akun, d: Draft, mediaUrl: string) {
   return (link as any).permalink ?? `IG post id ${p.id}`;
 }
 
-async function postFB(a: Akun, d: Draft, mediaUrl: string) {
+async function postFB(a: Akun, d: Draft, mediaUrl: string, urls: string[] = []) {
+  if (d.kind === "carousel") {
+    // FB multi-foto: upload foto tanpa tayang, lalu 1 post yang nempelin semuanya. Video di carousel dilewatin.
+    const ids: string[] = [];
+    for (const [i, it] of (d.items ?? []).entries()) {
+      if (isVid(it.mime)) continue;
+      ids.push((await graph(`${a.pageId}/photos`, { url: urls[i], published: "false", access_token: a.pageToken })).id);
+    }
+    const p: Record<string, string> = { message: d.caption, access_token: a.pageToken };
+    ids.forEach((id, i) => (p[`attached_media[${i}]`] = JSON.stringify({ media_fbid: id })));
+    const r = await graph(`${a.pageId}/feed`, p);
+    return `https://www.facebook.com/${r.id}`;
+  }
   const r =
     d.kind === "photo"
       ? await graph(`${a.pageId}/photos`, { url: mediaUrl, message: d.caption, access_token: a.pageToken })
@@ -198,18 +238,33 @@ function captionThreads(c: string) {
   return bersih.length > 500 ? bersih.slice(0, 497).trimEnd() + "..." : bersih;
 }
 
-async function postThreads(env: PubEnv, d: Draft, mediaUrl: string) {
+async function tungguThreads(t: string, id: string, video: boolean) {
+  for (let i = 0; i < 48; i++) {
+    const s = await threadsApi(id, { fields: "status,error_message", access_token: t }, "GET");
+    if (s.status === "FINISHED") return;
+    if (s.status === "ERROR" || s.status === "EXPIRED") throw new Error(`Threads nolak media (${s.error_message ?? s.status}).`);
+    await sleep(video ? 10_000 : 3_000);
+  }
+  throw new Error("Threads kelamaan proses media.");
+}
+
+async function postThreads(env: PubEnv, d: Draft, mediaUrl: string, urls: string[] = []) {
   const t = await threadsToken(env);
   const params: Record<string, string> = { text: captionThreads(d.caption), access_token: t };
-  if (d.kind === "photo") Object.assign(params, { media_type: "IMAGE", image_url: mediaUrl });
+  if (d.kind === "carousel") {
+    const anak: string[] = [];
+    for (const [i, it] of (d.items ?? []).entries()) {
+      const p: Record<string, string> = { is_carousel_item: "true", access_token: t };
+      Object.assign(p, isVid(it.mime) ? { media_type: "VIDEO", video_url: urls[i] } : { media_type: "IMAGE", image_url: urls[i] });
+      const c = await threadsApi("me/threads", p);
+      await tungguThreads(t, c.id, isVid(it.mime));
+      anak.push(c.id);
+    }
+    Object.assign(params, { media_type: "CAROUSEL", children: anak.join(",") });
+  } else if (d.kind === "photo") Object.assign(params, { media_type: "IMAGE", image_url: mediaUrl });
   else Object.assign(params, { media_type: "VIDEO", video_url: mediaUrl });
   const c = await threadsApi("me/threads", params);
-  for (let i = 0; i < 48; i++) {
-    const s = await threadsApi(c.id, { fields: "status,error_message", access_token: t }, "GET");
-    if (s.status === "FINISHED") break;
-    if (s.status === "ERROR" || s.status === "EXPIRED") throw new Error(`Threads nolak media (${s.error_message ?? s.status}).`);
-    await sleep(d.kind === "photo" ? 3_000 : 10_000);
-  }
+  await tungguThreads(t, c.id, d.kind === "video");
   const p = await threadsApi("me/threads_publish", { creation_id: c.id, access_token: t });
   const link = await threadsApi(p.id, { fields: "permalink", access_token: t }, "GET").catch(() => ({}));
   return (link as any).permalink ?? `Threads post id ${p.id}`;
@@ -218,13 +273,14 @@ async function postThreads(env: PubEnv, d: Draft, mediaUrl: string) {
 /** Posting ke IG, FB & Threads. Hasil tiap platform dilaporin terpisah biar satu gagal nggak ngebatalin yang lain. */
 export async function publish(env: PubEnv, d: Draft, origin: string): Promise<string> {
   const mediaUrl = `${origin}/media/${d.id}?sig=${await mediaSig(env, d.id)}`;
+  const urls = (d.items ?? []).map((_, i) => `${mediaUrl}&i=${i}`);
   let akun: Promise<Akun> | undefined;
   const meta = () => (akun ??= akunMeta(env));
   const tujuan: [string, () => Promise<string>][] = [
-    ["Instagram", async () => postIG(await meta(), d, mediaUrl)],
-    ["Facebook", async () => postFB(await meta(), d, mediaUrl)],
+    ["Instagram", async () => postIG(await meta(), d, mediaUrl, urls)],
+    ["Facebook", async () => postFB(await meta(), d, mediaUrl, urls)],
   ];
-  if (env.THREADS_TOKEN) tujuan.push(["Threads", () => postThreads(env, d, mediaUrl)]);
+  if (env.THREADS_TOKEN) tujuan.push(["Threads", () => postThreads(env, d, mediaUrl, urls)]);
   const out: string[] = [];
   for (const [nama, fn] of tujuan) {
     try {

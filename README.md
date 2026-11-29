@@ -70,7 +70,7 @@ Media dari Drive di-stream langsung ke Meta/Threads, jadi nggak kena batas 20 MB
 
 GitHub Actions `.github/workflows/editor.yml` jalan tiap 2 jam (atau manual lewat tab Actions > Run workflow).
 - Video: dipotong (total maks 45 detik), digabung, jadi vertikal 9:16, teks hook 3 detik pertama (`hook.txt`), logo, musik latar acak dari `03 Bahan Mentah/Musik`.
-- Foto: crop 4:5, kontras & warna dirapihin, logo, teks hook di foto pertama.
+- Foto: crop 4:5, kontras & warna dirapihin, logo, teks hook di foto pertama. 2+ foto (tanpa video) diposting sebagai carousel (maks 10).
 - Hasil di-upload ke `04 Siap Posting/<nama konten>`, caption ikut dicopy, folder bahan pindah ke `Sudah Diedit`. Gagal = folder dikasih awalan `[GAGAL] `.
 
 Butuh: secret repo `EDITOR_KEY` = secret Worker `EDITOR_KEY` (string acak bikinan sendiri), dan Drive udah disambung via `/sambungdrive`.
