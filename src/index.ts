@@ -583,8 +583,7 @@ export default {
         return halaman(`❌ ${e instanceof Error ? e.message : String(e)}`);
       }
       const akun = await akunTikTok(env).catch(() => "");
-      const mode = tiktokMode(env) === "draft" ? " Mode draft: video yang di-✅ masuk inbox TikTok, kamu tinggal pencet Posting di app." : "";
-      ctx.waitUntil(send(env, Number(chat), `✅ TikTok udah nyambung${akun ? ": " + akun : ""}.${mode}`));
+      ctx.waitUntil(send(env, Number(chat), `✅ TikTok udah nyambung${akun ? ": " + akun : ""}.`));
       return halaman("✅ TikTok udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
     }
 
