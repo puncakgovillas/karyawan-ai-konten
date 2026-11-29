@@ -477,6 +477,18 @@ export default {
   async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(req.url);
 
+    // Laporan Karyawan AI PDF Villa -> grup Kantor PGV. Cuma bisa dipanggil lewat service binding dari Worker
+    // website (puncakgovillas.com/api/bot/lapor, dijaga BOT_KEY): host "lapor.internal" nggak bisa dicapai dari internet.
+    if (req.method === "POST" && url.hostname === "lapor.internal" && url.pathname === "/lapor") {
+      const chat = grupId(env);
+      if (!chat) return Response.json({ error: "grup belum diatur" }, { status: 503 });
+      const b = await req.json<{ text?: string }>().catch(() => ({ text: "" }));
+      const text = String(b.text ?? "").trim().slice(0, 8000);
+      if (!text) return Response.json({ error: "laporan kosong" }, { status: 400 });
+      await send(env, chat, text);
+      return Response.json({ ok: true });
+    }
+
     if (req.method === "GET" && url.pathname === "/tg/setup") {
       if (url.searchParams.get("key") !== env.TG_WEBHOOK_SECRET) return new Response("forbidden", { status: 403 });
       const r = await tg(env, "setWebhook", {
