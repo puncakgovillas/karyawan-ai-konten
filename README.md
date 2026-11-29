@@ -88,3 +88,15 @@ penanda `✅ Sudah dibikin PDF` di folder villa yang udah beres (PDF + website).
 Drive dari Worker konten, kunci `EDITOR_KEY` yang sama dengan editor) mindahin folder itu:
 antrian lama `1. Siap PDF` -> `1. Done PDF` lama; folder pengelola (`1. Siap PDF/Mitra Nival/<villa>`) -> `Mitra Nival/1. Done PDF`.
 Setelah dipindah, penandanya diganti nama jadi `📁 Udah dipindah ke Done PDF <tgl>.txt`, jadi folder yang dibalikin ke `1. Siap PDF` buat update foto/harga nggak langsung kepindah lagi.
+
+## Robot antrian PDF villa (`pdfvilla/antrian.py`, hemat token)
+Jalan di workflow yang sama (`pindah-done.yml`, tiap jam menit 45), sebelum robot pindah. Tanpa AI: scan `1. Siap PDF`
+(+ `<pengelola>/1. Done PDF` buat update), folder `hasil pdf puncakgovillas`, dan `/api/data` website, lalu ngitung status
+A/B/C tiap villa persis kayak aturan Karyawan AI PDF Villa. Hasilnya ditulis ke Drive `antrian-pdf-villa.json` (My Drive).
+Karyawan AI PDF Villa baca file itu di awal run: kosong = kirim laporan 1 baris lalu berhenti; ada kerjaan = langsung
+ngerjain daftar itu (milih foto, baca doc spek, bikin PDF, upload) tanpa nyari-nyari lagi.
+- Villa C yang udah di website & nggak ada doc spek (atau udah pernah dipindah) langsung dikasih penanda ✅ sama robot.
+- Nama dicocokin persis (abaikan Villa/PGV/kav/kurung/jumlah kamar/harga/inisial) + `pdfvilla/alias.json`. Yang mirip
+  dikasih `kandidat_*` biar Claude yang mutusin. Alias baru dari pemilik: tambahin juga di `alias.json`.
+- Villa yang ada file `⏸ Dilewati ...` (dibikin Claude kalau nunggu pemilik) nggak dikerjain ulang sampai ada file baru.
+- Tes tanpa efek: Actions > workflow ini > Run workflow > centang "dry".
