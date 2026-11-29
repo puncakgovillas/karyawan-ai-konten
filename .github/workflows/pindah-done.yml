@@ -5,7 +5,12 @@ name: Pindahin folder villa yang udah PDF
 on:
   schedule:
     - cron: "45 * * * *" # tiap jam
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      dry:
+        description: "Tes antrian aja (nggak bikin penanda, nggak mindahin)"
+        type: boolean
+        default: false
 
 concurrency:
   group: pindah-done
@@ -24,7 +29,18 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -q -r editor/requirements.txt
-      - run: python pdfvilla/pindah_done.py
+      # Robot antrian (tanpa AI): hitung status A/B/C semua villa -> Drive "antrian-pdf-villa.json",
+      # dibaca Karyawan AI PDF Villa di awal run (kosong = langsung berhenti, hemat token).
+      - name: Antrian PDF villa
+        run: python pdfvilla/antrian.py
+        continue-on-error: true
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+          ANTRIAN_DRY: ${{ inputs.dry && '1' || '0' }}
+      - name: Pindahin folder
+        if: ${{ !inputs.dry }}
+        run: python pdfvilla/pindah_done.py
         env:
           EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
           WORKER_URL: https://konten.puncakgovillas.com

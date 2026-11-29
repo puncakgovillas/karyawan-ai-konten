@@ -1,0 +1,23 @@
+{
+  "_catatan": "Salinan tabel /mnt/project-files/pdf-villa/alias-nama-villa.md buat robot antrian. Kunci = nama folder di Drive. pakai = nama di PDF, web = nama di website kalau beda, jangan_upload = villa udah ada di website (jangan bikin baru). Kalau pemilik konfirmasi alias baru, tambahin di dua-duanya.",
+  "CS GOLEAH 2": {"pakai": "CS Goleah 2"},
+  "CS BUMINAAYI 3": {"pakai": "CS BA 3"},
+  "CS NAMBARA": {"pakai": "CS Nambra"},
+  "Abuya 2 cibodas taman": {"pakai": "CB ABY 2"},
+  "CS PINUS 1": {"pakai": "CS Lembah 1"},
+  "CS PINUS 2": {"pakai": "CS Lembah 2"},
+  "CS AKIRA 2": {"pakai": "CS Kira 2"},
+  "CS ZARIN": {"pakai": "CS Qirin"},
+  "CS TRAWAS CITEKO": {"pakai": "CS Traci"},
+  "CS CAKRAWALA": {"pakai": "KB Caka"},
+  "CS 12 STONE SAFARI": {"pakai": "CS Stone", "web": "Villa stone 12", "jangan_upload": true},
+  "CS ALANIS VALEY": {"pakai": "CS Anis Valey", "web": "Villa Anis valey", "jangan_upload": true},
+  "CS ELCI": {"pakai": "CS Elci", "web": "Villa Elvis", "jangan_upload": true},
+  "CS SUBANDI": {"pakai": "Villa Wulan", "web": "Villa Wulan", "jangan_upload": true},
+  "CS AJIOR 1": {"pakai": "CS Dior 1", "web": "Villa Dior", "jangan_upload": true},
+  "PR FLORA": {"pakai": "Cinta Flora Village"},
+  "FLORA": {"pakai": "Cinta Flora Village"},
+  "CH CRISTANTUM": {"pakai": "CS Chrisantum"},
+  "CS ALODIA": {"pakai": "CS Adia"},
+  "ALODIA": {"pakai": "CS Adia"}
+}
