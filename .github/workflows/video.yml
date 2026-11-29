@@ -1,0 +1,51 @@
+name: Render video Remotion (tes)
+
+# Render template Remotion manual, hasilnya bisa didownload di tab Actions (Artifacts).
+# Dipakai Claude/Yunus buat ngecek template baru sebelum dipakai editor otomatis.
+on:
+  workflow_dispatch:
+    inputs:
+      komposisi:
+        description: "ID komposisi"
+        default: PromoVilla
+      props:
+        description: 'Props JSON (kosong = pakai contoh), mis. {"namaVilla":"Villa X","hargaWeekend":"Rp 4.000.000"}'
+        default: ""
+  pull_request:
+    paths: ["video/**", ".github/workflows/video.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: video
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: video/package-lock.json
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-color-emoji
+      - run: npm ci --no-audit --no-fund
+      - run: npx tsc --noEmit
+      - name: Render
+        env:
+          KOMPOSISI: ${{ inputs.komposisi || 'PromoVilla' }}
+          PROPS: ${{ inputs.props }}
+          REMOTION_LICENSE_KEY: ${{ secrets.REMOTION_LICENSE_KEY }}
+        run: |
+          args=()
+          if [ -n "$PROPS" ]; then printf '%s' "$PROPS" > props.json; args+=(--props=props.json); fi
+          if [ -n "$REMOTION_LICENSE_KEY" ]; then args+=(--license-key="$REMOTION_LICENSE_KEY"); fi
+          npx remotion render "$KOMPOSISI" out/video.mp4 --is-production=false "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-remotion
+          path: video/out/video.mp4
+          retention-days: 7

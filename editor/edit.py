@@ -11,12 +11,16 @@ Struktur yang dibaca:
       foto/video mentah
       caption (Google Doc / .txt, opsional) -> ikut dicopy ke 04 Siap Posting
       hook.txt (opsional)   teks besar di 3 detik pertama video / di foto pertama
+      promo.txt (opsional)  kalau ada, foto-fotonya dijadiin video promo villa 9:16 pakai Remotion (folder video/).
+                            Isinya baris "kunci: nilai": nama, lokasi, weekday, weekend, kapasitas,
+                            fasilitas (pisah koma, 1 per foto setelah foto pertama), kontak, akun.
 Setelah diedit, subfolder pindah ke "03 Bahan Mentah/Sudah Diedit". Kalau gagal, namanya dikasih awalan "[GAGAL] ".
 """
 
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,6 +42,9 @@ FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
 W, H = 1080, 1920  # video vertikal 9:16
 PW, PH = 1080, 1350  # foto feed 4:5
 MAX_DETIK = 45
+
+VIDEO_DIR = Path(__file__).resolve().parent.parent / "video"  # project Remotion
+PROMO_MAX_FOTO = 10
 
 WORKER = os.environ.get("WORKER_URL", "https://konten.puncakgovillas.com")
 API = "https://www.googleapis.com/drive/v3"
@@ -237,6 +244,59 @@ def edit_foto(src: Path, dest: Path, logo: Path | None, hook: str):
     im.save(dest, "JPEG", quality=92)
 
 
+# ---------- video promo (Remotion) ----------
+def baca_promo(teks: str) -> dict:
+    kunci = {"nama": "namaVilla", "lokasi": "lokasi", "weekday": "hargaWeekday", "weekend": "hargaWeekend",
+             "kapasitas": "kapasitas", "fasilitas": "fasilitas", "kontak": "kontak", "akun": "akun"}
+    out = {}
+    for baris in teks.splitlines():
+        if ":" not in baris:
+            continue
+        k, v = baris.split(":", 1)
+        k = k.strip().lower()
+        if k in kunci and v.strip():
+            out[kunci[k]] = v.strip()
+    if "fasilitas" in out:
+        out["fasilitas"] = [x.strip() for x in out["fasilitas"].split(",") if x.strip()]
+    return out
+
+
+def edit_promo(foto: list[Path], kerja: Path, musik: Path | None, hook: str, promo: dict, nama: str) -> Path:
+    """Render template PromoVilla (video/src/PromoVilla) dari foto-foto villa."""
+    bahan = VIDEO_DIR / "public" / "bahan"
+    shutil.rmtree(bahan, ignore_errors=True)
+    bahan.mkdir(parents=True)
+    daftar = []
+    for i, src in enumerate(foto[:PROMO_MAX_FOTO]):
+        im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+        im = ImageOps.fit(im, (W, H), Image.LANCZOS)  # kecilin dulu biar render enteng
+        im.save(bahan / f"{i}.jpg", "JPEG", quality=90)
+        daftar.append(f"bahan/{i}.jpg")
+    props = {
+        "hook": hook or promo.get("namaVilla", nama),
+        "namaVilla": promo.get("namaVilla", nama),
+        "lokasi": promo.get("lokasi", "Puncak, Bogor"),
+        "hargaWeekday": promo.get("hargaWeekday", ""),
+        "hargaWeekend": promo.get("hargaWeekend", ""),
+        "kapasitas": promo.get("kapasitas", ""),
+        "fasilitas": promo.get("fasilitas", []),
+        "foto": daftar,
+        "kontak": promo.get("kontak", "Cek link di bio"),
+        "akun": promo.get("akun", "@puncakgovillas"),
+        "musik": "",
+    }
+    if musik:
+        shutil.copy(musik, bahan / "musik.mp3")
+        props["musik"] = "bahan/musik.mp3"
+    (kerja / "props.json").write_text(json.dumps(props))
+    hasil = kerja / "hasil_promo.mp4"
+    cmd = ["npx", "remotion", "render", "PromoVilla", str(hasil), f"--props={kerja / 'props.json'}"]
+    if os.environ.get("REMOTION_LICENSE_KEY"):
+        cmd.append(f"--license-key={os.environ['REMOTION_LICENSE_KEY']}")
+    subprocess.run(cmd, check=True, cwd=VIDEO_DIR)
+    return hasil
+
+
 def proses(konten, logo, musik_list, selesai_id):
     nama = konten["name"]
     isi = children(konten["id"])
@@ -248,7 +308,9 @@ def proses(konten, logo, musik_list, selesai_id):
     teks = [f for f in isi if f["mimeType"] in (DOC, "text/plain")]
     hook_f = next((f for f in teks if f["name"].lower().startswith("hook")), None)
     hook = read_text(hook_f)[:80] if hook_f else ""
-    caption_f = [f for f in teks if f is not hook_f]
+    promo_f = next((f for f in teks if f["name"].lower().startswith("promo")), None)
+    promo = baca_promo(read_text(promo_f)) if promo_f else None
+    caption_f = [f for f in teks if f is not hook_f and f is not promo_f]
 
     print(f"- {nama}: {len(video)} video, {len(foto)} foto", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -258,11 +320,16 @@ def proses(konten, logo, musik_list, selesai_id):
             klip = [download(f, kerja / f"v{i}{Path(f['name']).suffix or '.mp4'}") for i, f in enumerate(video)]
             musik = download(random.choice(musik_list), kerja / "musik.mp3") if musik_list else None
             hasil.append((edit_video(klip, kerja, logo, musik, hook), "video/mp4"))
+        mentah = []
         for i, f in enumerate(foto):
             src = download(f, kerja / f"f{i}{Path(f['name']).suffix or '.jpg'}")
+            mentah.append(src)
             out = kerja / f"hasil_foto_{i + 1:02d}.jpg"
             edit_foto(src, out, logo, hook if i == 0 else "")
             hasil.append((out, "image/jpeg"))
+        if promo is not None and mentah:
+            musik = download(random.choice(musik_list), kerja / "musik_promo.mp3") if musik_list else None
+            hasil.append((edit_promo(mentah, kerja, musik, hook, promo, nama), "video/mp4"))
 
         tujuan = folder(SIAP_ID, nama)
         for path, mime in hasil:
