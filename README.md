@@ -5,6 +5,7 @@ Bot Telegram buat grup "Kantor PGV". Jalan 24 jam di Cloudflare Workers.
 Perintah:
 - `/ide <brief>` buat ide + angle + hook + referensi viral (pakai web search)
 - `/tulis <topik>` buat paket konten: script video, carousel, post panjang, thread, caption
+- `/riset [fokus]` riset tren viral hari ini + 5 ide; tiap ide ada tombol ✍️ Tulis yang langsung bikin paket konten
 - `/konten <apa aja>` buat pertanyaan atau suruhan bebas
 - Di grup: mention `@username_bot` atau reply pesan bot buat negur/revisi
 - `/id` buat lihat chat ID (buat ngisi allowlist)
@@ -74,3 +75,9 @@ GitHub Actions `.github/workflows/editor.yml` jalan tiap 2 jam (atau manual lewa
 - Hasil di-upload ke `04 Siap Posting/<nama konten>`, caption ikut dicopy, folder bahan pindah ke `Sudah Diedit`. Gagal = folder dikasih awalan `[GAGAL] `.
 
 Butuh: secret repo `EDITOR_KEY` = secret Worker `EDITOR_KEY` (string acak bikinan sendiri), dan Drive udah disambung via `/sambungdrive`.
+
+## Riset Konten harian
+
+Tiap hari 08:00 WIB (numpang cron laporan iklan, jadi nggak nambah cron) bot riset web tren konten villa/staycation/liburan yang lagi viral di TikTok, Reels & Shorts, terus kirim ke grup: poin tren + 5 ide (angle, hook, format, villa, alasan, link referensi asli). Pencet `✍️ Tulis #n` buat langsung dijadiin paket konten kayak `/tulis`. Ide 14 hari terakhir diingat di KV biar nggak berulang. Manual: `/riset` atau `/riset <fokus>` (mis. `/riset libur Nataru`).
+
+Ini beda sama Periset Mingguan (scheduled task Senin pagi yang bikin sheet Kalender Konten di Drive).
