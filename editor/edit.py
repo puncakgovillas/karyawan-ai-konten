@@ -49,10 +49,18 @@ _token = None
 def token():
     global _token
     if not _token:
-        r = requests.post(f"{WORKER}/google/token", headers={"x-editor-key": os.environ["EDITOR_KEY"]}, timeout=30)
-        j = r.json()
+        key = os.environ.get("EDITOR_KEY", "")
+        if not key:
+            print("EDITOR_KEY belum diisi di GitHub Secrets, editor dilewatin.")
+            sys.exit(0)  # belum disetup = bukan error, biar nggak ada email gagal tiap 2 jam
+        r = requests.post(f"{WORKER}/google/token", headers={"x-editor-key": key}, timeout=30)
+        if r.status_code == 403:
+            print("EDITOR_KEY belum diisi / beda dengan yang di Cloudflare, editor dilewatin.")
+            sys.exit(0)
+        j = r.json() if r.headers.get("content-type", "").startswith("application/json") else {}
         if "access_token" not in j:
-            sys.exit(f"Gagal ambil token Drive dari Worker: {j.get('error', r.status_code)}")
+            print(f"Drive belum siap: {j.get('error', r.status_code)}. Editor dilewatin.")
+            sys.exit(0)
         _token = j["access_token"]
     return _token
 

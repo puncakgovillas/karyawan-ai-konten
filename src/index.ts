@@ -470,7 +470,7 @@ export default {
     }
 
     if (req.method === "GET" && url.pathname.startsWith("/media/"))
-      return serveMedia(env, url.pathname.slice(7), url.searchParams.get("sig"));
+      return serveMedia(env, url.pathname.slice(7), url.searchParams.get("sig"), Number(url.searchParams.get("i") ?? 0));
 
     return new Response("PGV Konten aktif");
   },
