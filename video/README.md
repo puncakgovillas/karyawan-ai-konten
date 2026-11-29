@@ -39,6 +39,6 @@ Atau di GitHub: Actions -> "Render video Remotion (tes)" -> Run workflow, hasiln
 
 ## Lisensi
 
-Remotion gratis untuk perorangan dan perusahaan maksimal 3 karyawan. Lebih dari itu wajib Company License
-(https://www.remotion.dev/docs/license/pricing). Kalau gratis, isi GitHub Secret `REMOTION_LICENSE_KEY` = `free-license`;
-kalau beli, isi dengan license key-nya.
+Remotion gratis untuk perorangan dan perusahaan maksimal 3 karyawan. PGV saat ini 2 karyawan, jadi render otomatis
+pakai `--license-key=free-license`. Kalau tim nambah jadi lebih dari 3, wajib beli Company License
+(https://www.remotion.dev/docs/license/pricing) dan isi GitHub Secret `REMOTION_LICENSE_KEY` dengan key-nya.

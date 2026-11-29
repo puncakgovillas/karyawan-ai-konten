@@ -42,7 +42,7 @@ jobs:
         run: |
           args=()
           if [ -n "$PROPS" ]; then printf '%s' "$PROPS" > props.json; args+=(--props=props.json); fi
-          if [ -n "$REMOTION_LICENSE_KEY" ]; then args+=(--license-key="$REMOTION_LICENSE_KEY"); fi
+          args+=(--license-key="${REMOTION_LICENSE_KEY:-free-license}") # PGV 2 karyawan = Free License
           npx remotion render "$KOMPOSISI" out/video.mp4 --is-production=false "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:

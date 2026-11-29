@@ -291,8 +291,8 @@ def edit_promo(foto: list[Path], kerja: Path, musik: Path | None, hook: str, pro
     (kerja / "props.json").write_text(json.dumps(props))
     hasil = kerja / "hasil_promo.mp4"
     cmd = ["npx", "remotion", "render", "PromoVilla", str(hasil), f"--props={kerja / 'props.json'}"]
-    if os.environ.get("REMOTION_LICENSE_KEY"):
-        cmd.append(f"--license-key={os.environ['REMOTION_LICENSE_KEY']}")
+    # PGV cuma 2 karyawan -> masuk Free License Remotion (maks 3). Kalau nanti beli lisensi, isi secret REMOTION_LICENSE_KEY.
+    cmd.append(f"--license-key={os.environ.get('REMOTION_LICENSE_KEY') or 'free-license'}")
     subprocess.run(cmd, check=True, cwd=VIDEO_DIR)
     return hasil
 
