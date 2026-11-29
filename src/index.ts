@@ -472,6 +472,18 @@ export default {
     if (req.method === "GET" && url.pathname.startsWith("/media/"))
       return serveMedia(env, url.pathname.slice(7), url.searchParams.get("sig"), Number(url.searchParams.get("i") ?? 0));
 
+    if (req.method === "GET" && url.pathname === "/privacy")
+      return new Response(
+        `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Kebijakan Privasi PGV Bot</title>
+<body style="font-family:system-ui;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.6">
+<h1>Kebijakan Privasi PGV Bot</h1>
+<p>PGV Bot adalah alat internal PuncakGoVillas untuk mengelola konten media sosial milik PuncakGoVillas sendiri.</p>
+<p>Akses Google Drive dipakai hanya untuk membaca bahan foto/video di folder konten PuncakGoVillas, menyimpan hasil edit, dan memindahkan file yang sudah diproses. Data tidak dijual, tidak dibagikan ke pihak ketiga, dan tidak dipakai untuk iklan.</p>
+<p>Token akses disimpan terenkripsi di infrastruktur Cloudflare milik PuncakGoVillas dan bisa dicabut kapan saja lewat myaccount.google.com/permissions.</p>
+<p>Kontak: WhatsApp 088 9393 9090 / Instagram @puncakgovillas.</p></body>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      );
+
     return new Response("PGV Konten aktif");
   },
 };
