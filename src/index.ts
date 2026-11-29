@@ -2,10 +2,12 @@ import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
 import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
-import { driveSiap, driveToken, googleLoginUrl, simpanLoginGoogle } from "./drive";
+import { driveSiap, driveToken, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
 import { arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG } from "./siap-posting";
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
-import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
+import { akunMeta, akunThreads, getDraft, labelTujuan, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
+import { akunYouTube } from "./youtube";
+import { akunTikTok, simpanLoginTikTok, tiktokLoginUrl, tiktokMode, tiktokSiap } from "./tiktok";
 
 export interface Env {
   TG_BOT_TOKEN: string;
@@ -21,12 +23,17 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string; // OAuth client Google (akses Drive atas nama Yunus)
   GOOGLE_CLIENT_SECRET?: string;
   EDITOR_KEY?: string; // kunci buat mesin editor (GitHub Actions) minta token Drive
+  YOUTUBE_PRIVACY?: string; // opsional: public (default) | unlisted | private
+  TIKTOK_CLIENT_KEY?: string; // app di developers.tiktok.com
+  TIKTOK_CLIENT_SECRET?: string;
+  TIKTOK_MODE?: string; // "draft" (default, masuk inbox TikTok) | "langsung"
+  TIKTOK_FOTO?: string; // "1" kalau domain udah diverifikasi di TikTok (buat posting foto)
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "iklan", "riset"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
@@ -148,12 +155,14 @@ const HELP = `Halo, aku PGV Konten 👋
 /riset [fokus] : riset tren viral hari ini + 5 ide (otomatis tiap pagi 08.00), tiap ide ada tombol ✍️ Tulis
 /konten <apa aja> : tanya / suruh apa aja soal konten
 Di grup, mention aku atau reply pesanku buat negur/revisi.
-/posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG, FB & Threads
+/posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang (IG, FB, Threads, YouTube, TikTok)
 /posting buatin: <topik> : sama, tapi caption-nya aku yang tulis
 /caption <teks baru> : reply ke preview buat ganti caption
 /sambungdrive : sambungin Google Drive (sekali aja)
+/sambungyoutube : sambungin channel YouTube (sekali aja)
+/sambungtiktok : sambungin akun TikTok (sekali aja)
 /cekdrive : cek folder Drive 04 Siap Posting sekarang (otomatis tiap 30 menit juga)
-/akunmeta : cek akun IG, FB & Threads yang kesambung
+/akun : cek akun IG, FB, Threads, YouTube & TikTok yang kesambung
 /iklan [hari ini|kemarin|7 hari|30 hari] : laporan iklan Meta + saran (cuma baca, nggak ngubah apa-apa)
 /iklan akun : cek akun iklan yang kesambung
 /id : lihat chat ID`;
@@ -168,13 +177,14 @@ function bolehApprove(env: Env, userId?: number) {
 const TG_MAX_FILE = 20 * 1024 * 1024; // bot Telegram cuma bisa ambil file <= 20 MB
 
 async function kirimPreview(env: Env, d: Draft, replyTo?: number, catatan = "") {
+  const ke = await labelTujuan(env, d);
   const r = await tg(env, "sendMessage", {
     chat_id: d.chatId,
-    text: `📝 Draft posting IG + FB + Threads\n${catatan ? catatan + "\n" : ""}\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
+    text: `📝 Draft posting ${ke}\n${catatan ? catatan + "\n" : ""}\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
     reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
     reply_markup: {
       inline_keyboard: [[
-        { text: "✅ Posting IG + FB + Threads", callback_data: `pub:ok:${d.id}` },
+        { text: "✅ Posting", callback_data: `pub:ok:${d.id}` },
         { text: "❌ Batal", callback_data: `pub:no:${d.id}` },
       ]],
     },
@@ -199,7 +209,7 @@ async function handlePosting(env: Env, msg: TgMessage, arg: string) {
     caption = await askClaude(
       env,
       msg.chat.id,
-      `Tulis SATU caption siap posting IG, FB & Threads (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${auto[1] || "villa PuncakGoVillas"}. Balas caption-nya saja tanpa pengantar.`,
+      `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${auto[1] || "villa PuncakGoVillas"}. Balas caption-nya saja tanpa pengantar.`,
     );
   }
   if (!caption) return send(env, msg.chat.id, "Caption-nya kosong. Tulis setelah /posting, atau pakai /posting buatin: <topik>.", msg.message_id);
@@ -247,7 +257,7 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
     return send(env, d.chatId, "❌ Draft dibatalin, nggak diposting.", q.message?.message_id);
   }
 
-  await send(env, d.chatId, "⏳ Lagi posting ke IG, FB & Threads. Video bisa makan beberapa menit.", q.message?.message_id);
+  await send(env, d.chatId, `⏳ Lagi posting ke ${await labelTujuan(env, d)}. Video bisa makan beberapa menit.`, q.message?.message_id);
   try {
     d.hasil = await publish(env, d, origin);
     d.status = d.hasil.includes("✅") ? "tayang" : "gagal";
@@ -320,7 +330,7 @@ async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
       askClaude(
         env,
         chatId,
-        `Tulis SATU caption siap posting IG, FB & Threads (hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
+        `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
       ),
     saveDraft: (d) => saveDraft(env, d),
     kirimPreview: (d, catatan) => kirimPreview(env, d, undefined, catatan),
@@ -358,18 +368,25 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     if (cmd.cmd === "bantuan") return send(env, msg.chat.id, HELP, msg.message_id);
     if (cmd.cmd === "posting") return handlePosting(env, msg, cmd.arg);
     if (cmd.cmd === "caption") return handleCaption(env, msg, cmd.arg);
-    if (cmd.cmd === "sambungdrive") {
-      if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, "Cuma Yunus yang bisa sambungin Drive.", msg.message_id);
+    if (cmd.cmd === "sambungdrive" || cmd.cmd === "sambungyoutube") {
+      const yt = cmd.cmd === "sambungyoutube";
+      if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, `Cuma Yunus yang bisa sambungin ${yt ? "YouTube" : "Drive"}.`, msg.message_id);
       if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET)
         return send(env, msg.chat.id, "GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET belum diisi di Cloudflare.", msg.message_id);
       const state = crypto.randomUUID();
-      await env.KONTEN_KV.put(`google:state:${state}`, String(msg.chat.id), { expirationTtl: 15 * 60 });
-      return send(
-        env,
-        msg.chat.id,
-        `Klik link ini, login pakai akun Google yang punya folder Drive konten, terus Izinkan (berlaku 15 menit):\n${origin}/google/login?state=${state}`,
-        msg.message_id,
-      );
+      await env.KONTEN_KV.put(`google:state:${state}`, `${msg.chat.id}|${yt ? "youtube" : "drive"}`, { expirationTtl: 15 * 60 });
+      const siapa = yt
+        ? "login pakai akun Google yang pegang channel YouTube PuncakGoVillas (kalau ditanya, pilih channel-nya)"
+        : "login pakai akun Google yang punya folder Drive konten";
+      return send(env, msg.chat.id, `Klik link ini, ${siapa}, terus Izinkan (berlaku 15 menit):\n${origin}/google/login?state=${state}`, msg.message_id);
+    }
+    if (cmd.cmd === "sambungtiktok") {
+      if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, "Cuma Yunus yang bisa sambungin TikTok.", msg.message_id);
+      if (!env.TIKTOK_CLIENT_KEY || !env.TIKTOK_CLIENT_SECRET)
+        return send(env, msg.chat.id, "TIKTOK_CLIENT_KEY / TIKTOK_CLIENT_SECRET belum diisi di Cloudflare.", msg.message_id);
+      const state = crypto.randomUUID();
+      await env.KONTEN_KV.put(`tiktok:state:${state}`, String(msg.chat.id), { expirationTtl: 15 * 60 });
+      return send(env, msg.chat.id, `Klik link ini, login pakai akun TikTok PuncakGoVillas, terus Izinkan (berlaku 15 menit):\n${origin}/tiktok/login?state=${state}`, msg.message_id);
     }
     if (cmd.cmd === "cekdrive") {
       if (!(await driveSiap(env))) return send(env, msg.chat.id, "Drive belum disambungin. Ketik /sambungdrive dulu.", msg.message_id);
@@ -380,19 +397,24 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
         return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
       }
     }
-    if (cmd.cmd === "akunmeta") {
+    if (cmd.cmd === "akunmeta" || cmd.cmd === "akun") {
       try {
         const a = await akunMeta(env);
         await send(env, msg.chat.id, `✅ Meta kesambung\nHalaman FB: ${a.pageName}\nInstagram: ${a.igUser ? "@" + a.igUser : "belum kesambung"}`, msg.message_id);
       } catch (e) {
         await send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
       }
-      if (!env.THREADS_TOKEN) return send(env, msg.chat.id, "Threads: THREADS_TOKEN belum diisi.");
-      try {
-        return send(env, msg.chat.id, `✅ Threads kesambung: @${await akunThreads(env)}`);
-      } catch (e) {
-        return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`);
-      }
+      const cek = async (nama: string, siap: boolean, belum: string, fn: () => Promise<string>) => {
+        if (!siap) return send(env, msg.chat.id, `${nama}: ${belum}`);
+        try {
+          await send(env, msg.chat.id, `✅ ${nama} kesambung: ${await fn()}`);
+        } catch (e) {
+          await send(env, msg.chat.id, `❌ ${nama}: ${e instanceof Error ? e.message : String(e)}`);
+        }
+      };
+      await cek("Threads", !!env.THREADS_TOKEN, "THREADS_TOKEN belum diisi.", async () => "@" + (await akunThreads(env)));
+      await cek("YouTube", await youtubeSiap(env), "belum disambungin, ketik /sambungyoutube.", () => akunYouTube(env));
+      return cek("TikTok", await tiktokSiap(env), "belum disambungin, ketik /sambungtiktok.", () => akunTikTok(env));
     }
     if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
     if (cmd.cmd === "riset") {
@@ -455,6 +477,9 @@ async function laporanIklanTerjadwal(env: Env, senin: boolean) {
   }
 }
 
+const halaman = (t: string) =>
+  new Response(`<meta charset=utf-8><meta name=viewport content="width=device-width"><h2>${t}</h2>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+
 export default {
   async scheduled(c: ScheduledController, env: Env) {
     // Tiap 30 menit: cek folder Drive 04 Siap Posting (di Workflow karena nulis caption pakai AI bisa lama).
@@ -515,22 +540,52 @@ export default {
     if (req.method === "GET" && url.pathname === "/google/login") {
       const state = url.searchParams.get("state") ?? "";
       if (!(await env.KONTEN_KV.get(`google:state:${state}`))) return new Response("Link kadaluarsa, ketik /sambungdrive lagi.", { status: 403 });
-      return Response.redirect(googleLoginUrl(env, url.origin, state), 302);
+      const lay = (await env.KONTEN_KV.get(`google:state:${state}`))?.split("|")[1];
+      return Response.redirect(googleLoginUrl(env, url.origin, state, lay === "youtube" ? "youtube" : "drive"), 302);
     }
 
     if (req.method === "GET" && url.pathname === "/google/callback") {
       const state = url.searchParams.get("state") ?? "";
-      const chat = await env.KONTEN_KV.get(`google:state:${state}`);
-      if (!chat) return new Response("Link kadaluarsa, ketik /sambungdrive lagi.", { status: 403 });
+      const isi = await env.KONTEN_KV.get(`google:state:${state}`);
+      if (!isi) return new Response("Link kadaluarsa, ketik /sambungdrive lagi.", { status: 403 });
       await env.KONTEN_KV.delete(`google:state:${state}`);
-      const html = (t: string) => new Response(`<meta name=viewport content="width=device-width"><h2>${t}</h2>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+      const [chat, lay] = isi.split("|");
+      const layanan: Layanan = lay === "youtube" ? "youtube" : "drive";
       try {
-        await simpanLoginGoogle(env, url.origin, url.searchParams.get("code") ?? "");
+        await simpanLoginGoogle(env, url.origin, url.searchParams.get("code") ?? "", layanan);
       } catch (e) {
-        return html(`❌ ${e instanceof Error ? e.message : String(e)}`);
+        return halaman(`❌ ${e instanceof Error ? e.message : String(e)}`);
+      }
+      if (layanan === "youtube") {
+        const ch = await akunYouTube(env).catch((e) => `(channel nggak kebaca: ${e instanceof Error ? e.message : e})`);
+        ctx.waitUntil(send(env, Number(chat), `✅ YouTube udah nyambung: ${ch}. Video yang di-✅ bakal ikut tayang di YouTube Shorts.`));
+        return halaman("✅ YouTube udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
       }
       ctx.waitUntil(send(env, Number(chat), "✅ Google Drive udah nyambung. Coba /cekdrive."));
-      return html("✅ Google Drive udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
+      return halaman("✅ Google Drive udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
+    }
+
+    if (req.method === "GET" && url.pathname === "/tiktok/login") {
+      const state = url.searchParams.get("state") ?? "";
+      if (!(await env.KONTEN_KV.get(`tiktok:state:${state}`))) return new Response("Link kadaluarsa, ketik /sambungtiktok lagi.", { status: 403 });
+      return Response.redirect(tiktokLoginUrl(env, url.origin, state), 302);
+    }
+
+    if (req.method === "GET" && url.pathname === "/tiktok/callback") {
+      const state = url.searchParams.get("state") ?? "";
+      const chat = await env.KONTEN_KV.get(`tiktok:state:${state}`);
+      if (!chat) return new Response("Link kadaluarsa, ketik /sambungtiktok lagi.", { status: 403 });
+      await env.KONTEN_KV.delete(`tiktok:state:${state}`);
+      if (url.searchParams.get("error")) return halaman(`❌ TikTok: ${url.searchParams.get("error_description") ?? url.searchParams.get("error")}`);
+      try {
+        await simpanLoginTikTok(env, url.origin, url.searchParams.get("code") ?? "");
+      } catch (e) {
+        return halaman(`❌ ${e instanceof Error ? e.message : String(e)}`);
+      }
+      const akun = await akunTikTok(env).catch(() => "");
+      const mode = tiktokMode(env) === "draft" ? " Mode draft: video yang di-✅ masuk inbox TikTok, kamu tinggal pencet Posting di app." : "";
+      ctx.waitUntil(send(env, Number(chat), `✅ TikTok udah nyambung${akun ? ": " + akun : ""}.${mode}`));
+      return halaman("✅ TikTok udah nyambung ke PGV Konten. Tab ini boleh ditutup.");
     }
 
     // Mesin editor (GitHub Actions) minta access token Drive. Dilindungi EDITOR_KEY.
@@ -554,7 +609,20 @@ export default {
 <h1>Kebijakan Privasi PGV Bot</h1>
 <p>PGV Bot adalah alat internal PuncakGoVillas untuk mengelola konten media sosial milik PuncakGoVillas sendiri.</p>
 <p>Akses Google Drive dipakai hanya untuk membaca bahan foto/video di folder konten PuncakGoVillas, menyimpan hasil edit, dan memindahkan file yang sudah diproses. Data tidak dijual, tidak dibagikan ke pihak ketiga, dan tidak dipakai untuk iklan.</p>
-<p>Token akses disimpan terenkripsi di infrastruktur Cloudflare milik PuncakGoVillas dan bisa dicabut kapan saja lewat myaccount.google.com/permissions.</p>
+<p>Akses YouTube dan TikTok dipakai hanya untuk mengunggah video milik PuncakGoVillas ke akun PuncakGoVillas sendiri, setelah disetujui pemilik akun, dan membaca nama akun untuk pengecekan. PGV Bot tidak membaca data penonton, pesan, atau akun orang lain.</p>
+<p>Token akses disimpan terenkripsi di infrastruktur Cloudflare milik PuncakGoVillas dan bisa dicabut kapan saja lewat myaccount.google.com/permissions (Google/YouTube) atau pengaturan Keamanan > Aplikasi di TikTok.</p>
+<p>Kontak: WhatsApp 088 9393 9090 / Instagram @puncakgovillas.</p></body>`,
+        { headers: { "content-type": "text/html; charset=utf-8" } },
+      );
+
+    if (req.method === "GET" && url.pathname === "/terms")
+      return new Response(
+        `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width"><title>Ketentuan Layanan PGV Bot</title>
+<body style="font-family:system-ui;max-width:640px;margin:40px auto;padding:0 16px;line-height:1.6">
+<h1>Ketentuan Layanan PGV Bot</h1>
+<p>PGV Bot adalah alat internal PuncakGoVillas, bukan layanan publik. Hanya tim PuncakGoVillas yang memakainya untuk mengunggah konten ke akun media sosial PuncakGoVillas sendiri.</p>
+<p>Setiap unggahan wajib disetujui pemilik akun sebelum dikirim. Konten yang diunggah adalah milik PuncakGoVillas dan mengikuti ketentuan masing-masing platform (Instagram, Facebook, Threads, YouTube, TikTok).</p>
+<p>Akses bisa dicabut kapan saja oleh pemilik akun. Lihat juga <a href="/privacy">Kebijakan Privasi</a>.</p>
 <p>Kontak: WhatsApp 088 9393 9090 / Instagram @puncakgovillas.</p></body>`,
         { headers: { "content-type": "text/html; charset=utf-8" } },
       );
