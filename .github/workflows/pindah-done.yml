@@ -1,0 +1,30 @@
+name: Pindahin folder villa yang udah PDF
+
+# Karyawan AI PDF Villa naruh file "✅ Sudah dibikin PDF" di folder villa yang udah beres.
+# Workflow ini yang mindahin foldernya ke "1. Done PDF" (connector Drive Claude nggak boleh mindahin).
+on:
+  schedule:
+    - cron: "45 * * * *" # tiap jam
+  workflow_dispatch: {}
+
+concurrency:
+  group: pindah-done
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pindah:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt
+      - run: python pdfvilla/pindah_done.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com

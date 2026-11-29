@@ -81,3 +81,9 @@ Butuh: secret repo `EDITOR_KEY` = secret Worker `EDITOR_KEY` (string acak bikina
 Tiap hari 08:00 WIB (numpang cron laporan iklan, jadi nggak nambah cron) bot riset web tren konten villa/staycation/liburan yang lagi viral di TikTok, Reels & Shorts, terus kirim ke grup: poin tren + 5 ide (angle, hook, format, villa, alasan, link referensi asli). Pencet `✍️ Tulis #n` buat langsung dijadiin paket konten kayak `/tulis`. Ide 14 hari terakhir diingat di KV biar nggak berulang. Manual: `/riset` atau `/riset <fokus>` (mis. `/riset libur Nataru`).
 
 Ini beda sama Periset Mingguan (scheduled task Senin pagi yang bikin sheet Kalender Konten di Drive).
+
+## Pindahin folder villa ke "1. Done PDF" (`pdfvilla/pindah_done.py`)
+Connector Drive Claude nggak boleh mindahin folder yang bukan dia bikin. Jadi Karyawan AI PDF Villa cuma naruh file
+penanda `✅ Sudah dibikin PDF` di folder villa yang udah beres (PDF + website). Workflow `pindah-done.yml` (tiap jam, token
+Drive dari Worker konten, kunci `EDITOR_KEY` yang sama dengan editor) mindahin folder itu:
+antrian lama `1. Siap PDF` -> `1. Done PDF` lama; folder mitra (`Mitra PGV/<mitra>/<villa>`) -> `<mitra>/1. Done PDF`.
