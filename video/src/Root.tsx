@@ -23,7 +23,7 @@ export const RemotionRoot: React.FC = () => {
           kapasitas: "Max 20 orang",
           fasilitas: ["Kolam renang pribadi", "Karaoke", "BBQ area", "View gunung"],
           foto: ["contoh/1.jpg", "contoh/2.jpg", "contoh/3.jpg", "contoh/4.jpg"],
-          kontak: "WA 0812-xxxx-xxxx",
+          kontak: "WA 088 9393 9090",
           akun: "@puncakgovillas",
           musik: "",
         }}

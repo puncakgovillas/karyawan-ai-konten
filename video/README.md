@@ -20,7 +20,7 @@ weekday: Rp 2.500.000
 weekend: Rp 3.500.000
 kapasitas: Max 20 orang
 fasilitas: Kolam renang pribadi, Karaoke, BBQ area, View gunung
-kontak: WA 0812-xxxx-xxxx
+kontak: WA 088 9393 9090   (kalau dikosongin, otomatis pakai nomor ini)
 akun: @puncakgovillas
 ```
 

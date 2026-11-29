@@ -281,7 +281,7 @@ def edit_promo(foto: list[Path], kerja: Path, musik: Path | None, hook: str, pro
         "kapasitas": promo.get("kapasitas", ""),
         "fasilitas": promo.get("fasilitas", []),
         "foto": daftar,
-        "kontak": promo.get("kontak", "Cek link di bio"),
+        "kontak": promo.get("kontak", "WA 088 9393 9090"),
         "akun": promo.get("akun", "@puncakgovillas"),
         "musik": "",
     }
