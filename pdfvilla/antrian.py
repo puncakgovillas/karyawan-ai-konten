@@ -40,7 +40,9 @@ DONE = "1. Done PDF"
 MARKER = "✅ Sudah dibikin PDF"
 DIPINDAH = "📁 Udah dipindah ke Done PDF"
 DITUNDA = "⏸ Dilewati"  # dibikin Claude kalau villa nunggu pemilik (spek kosong, nama ragu, akun belum ada)
-PENANDA = (MARKER, DIPINDAH, DITUNDA)
+DICEK = "🔎 Dicek"  # dibikin Claude kalau doc berubah tapi harga jual/spek sama (cuma setor/no. pemilik) -> nggak perlu PDF ulang
+PENANDA = (MARKER, DIPINDAH, DITUNDA, DICEK)
+HASIL_PDF = re.compile(r"^\d+[.,]\d\s")  # salinan PDF hasil (diawali harga) di folder villa: bukan doc spek
 OUT = "antrian-pdf-villa.json"
 ADMIN_PEMILIK = "Admin ADMIN_PASSWORD"
 UA = "PuncakGoVillas-KaryawanAI/1.0 (+https://puncakgovillas.com)"
@@ -130,7 +132,7 @@ def website_villas():
 
 def kandidat(k, names, pdf=False, n=3):
     keys = {key(x, pdf=pdf): x for x in names}
-    return [keys[m] for m in difflib.get_close_matches(k, list(keys), n=n, cutoff=0.6) if m != k]
+    return [keys[m] for m in difflib.get_close_matches(k, list(keys), n=n, cutoff=0.75) if m != k]
 
 
 def lite(f):
@@ -220,7 +222,9 @@ def main():
         ada_marker = any(f["name"].startswith(MARKER) for f in files)
         ada_dipindah = any(f["name"].startswith(DIPINDAH) for f in files)
         tunda = [f for f in files if f["name"].startswith(DITUNDA)]
-        isi = [f for f in files if not f["name"].startswith(PENANDA)]
+        dicek = [f["createdTime"] for f in files if f["name"].startswith(DICEK)]
+        isi = [f for f in files if not f["name"].startswith(PENANDA)
+               and not (f["mimeType"] == "application/pdf" and HASIL_PDF.match(f["name"]))]
         al = alias_of(fo["name"])
         nama_pakai = al["pakai"] if al else ""
         pdf_keys = {key(fo["name"])} | ({key(nama_pakai)} if nama_pakai else set())
@@ -240,7 +244,8 @@ def main():
         elif v["inisial"] and pdf_inisial(pdf["name"]) != v["inisial"]:
             status = "A"  # villa pengelola, PDF lama belum berinisial -> bikin ulang pakai nama baru
         else:
-            baru = [f for f in isi if max(f["createdTime"], f["modifiedTime"]) > pdf["createdTime"]]
+            patokan = max([pdf["createdTime"]] + dicek)
+            baru = [f for f in isi if max(f["createdTime"], f["modifiedTime"]) > patokan]
             b_foto = any(f["mimeType"].startswith("image/") for f in baru)
             b_harga = any(not f["mimeType"].startswith("image/") for f in baru)
             status = "B" if baru else "C"

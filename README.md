@@ -99,4 +99,5 @@ ngerjain daftar itu (milih foto, baca doc spek, bikin PDF, upload) tanpa nyari-n
 - Nama dicocokin persis (abaikan Villa/PGV/kav/kurung/jumlah kamar/harga/inisial) + `pdfvilla/alias.json`. Yang mirip
   dikasih `kandidat_*` biar Claude yang mutusin. Alias baru dari pemilik: tambahin juga di `alias.json`.
 - Villa yang ada file `⏸ Dilewati ...` (dibikin Claude kalau nunggu pemilik) nggak dikerjain ulang sampai ada file baru.
+- File `🔎 Dicek ...` (Claude ngecek doc berubah tapi harga jual/spek sama, cuma setor/no. pemilik) = file yang lebih lama dianggap beres, nggak perlu PDF ulang.
 - Tes tanpa efek: Actions > workflow ini > Run workflow > centang "dry".
