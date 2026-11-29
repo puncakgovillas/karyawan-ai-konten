@@ -11,7 +11,13 @@ id = "cc18ee4547aa44b69aeb7159ef1eb813"
 
 # Secret (isi pakai: npx wrangler secret put NAMA):
 #   TG_BOT_TOKEN, TG_WEBHOOK_SECRET, TG_ALLOWED_CHATS, TG_ALLOWED_USERS (opsional), ANTHROPIC_API_KEY,
-#   META_TOKEN, THREADS_TOKEN, META_ADS_TOKEN (token iklan, izin ads_read), META_AD_ACCOUNT (opsional)
+#   META_TOKEN, THREADS_TOKEN, META_ADS_TOKEN (token iklan, izin ads_read), META_AD_ACCOUNT (opsional),
+#   GOOGLE_CLIENT_SECRET, EDITOR_KEY
+
+# Bukan rahasia: Client ID OAuth Google (project Cloud "pgv-bot", client "PGV Konten Worker").
+# GOOGLE_CLIENT_SECRET tetap secret.
+[vars]
+GOOGLE_CLIENT_ID = "80916124949-vo684cn8ik3qi503tbdud6pdq0l1l189.apps.googleusercontent.com"
 
 # Workflow buat ngerjain jawaban AI yang lama (> 30 detik).
 [[workflows]]
