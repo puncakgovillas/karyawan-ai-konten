@@ -4,6 +4,7 @@ import { KNOWLEDGE } from "./knowledge";
 import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
 import { driveSiap, driveToken, googleLoginUrl, simpanLoginGoogle } from "./drive";
 import { arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG } from "./siap-posting";
+import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
 import { akunMeta, akunThreads, getDraft, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 
 export interface Env {
@@ -25,7 +26,7 @@ export interface Env {
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "iklan"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "iklan", "riset"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
@@ -55,7 +56,7 @@ type TgMessage = {
 };
 type TgCallback = { id: string; from: TgUser; data?: string; message?: TgMessage };
 type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback };
-type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" };
+type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" | "riset" };
 
 const ids = (s?: string) =>
   new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -138,9 +139,13 @@ async function askClaude(env: Env, chatId: number, prompt: string): Promise<stri
   return answer || "Hmm, aku nggak dapet jawaban. Coba ulang ya.";
 }
 
+const promptTulis = (topik: string) =>
+  `Tulis paket konten lengkap untuk topik ini: ${topik}\nIsi: script video 15-45 detik (hook, adegan, teks layar, VO, saran audio, shot list), carousel 5-8 slide, post panjang 120-250 kata, thread 4-7 bagian, caption IG & TikTok + hashtag + CTA WA.`;
+
 const HELP = `Halo, aku PGV Konten 👋
 /ide <brief> : kasih ide & angle konten (pakai riset tren)
 /tulis <topik> : tulis paket konten (script video, carousel, post panjang, thread, caption)
+/riset [fokus] : riset tren viral hari ini + 5 ide (otomatis tiap pagi 08.00), tiap ide ada tombol ✍️ Tulis
 /konten <apa aja> : tanya / suruh apa aja soal konten
 Di grup, mention aku atau reply pesanku buat negur/revisi.
 /posting <caption> : kirim/reply foto atau video pakai ini, nanti aku kasih preview + tombol ✅ sebelum tayang di IG, FB & Threads
@@ -223,6 +228,7 @@ async function handleCaption(env: Env, msg: TgMessage, arg: string) {
 }
 
 async function handleCallback(env: Env, q: TgCallback, origin: string) {
+  if (q.data?.startsWith("tulis:")) return handleTulisIde(env, q);
   const m = q.data?.match(/^pub:(ok|no):(\w+)$/);
   if (!m) return tg(env, "answerCallbackQuery", { callback_query_id: q.id });
   if (!bolehApprove(env, q.from.id))
@@ -253,6 +259,53 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   if (d.status === "tayang" && d.src === "drive" && d.driveFolderId)
     await arsipkan(env, d.driveFolderId, FOLDER_TAYANG).catch(console.error);
   await send(env, d.chatId, `Hasil posting:\n${d.hasil}`, q.message?.message_id);
+}
+
+// Tombol ✍️ Tulis #n di pesan riset: jadiin ide itu paket konten.
+async function handleTulisIde(env: Env, q: TgCallback) {
+  const m = q.data!.match(/^tulis:(\w+):(\d)$/);
+  const chatId = q.message?.chat.id;
+  if (!m || !chatId || !ids(env.TG_ALLOWED_CHATS).has(String(chatId)))
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id });
+  const users = ids(env.TG_ALLOWED_USERS);
+  if (users.size && !users.has(String(q.from.id)))
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Kamu belum boleh merintah aku.", show_alert: true });
+  const r = await getRiset(env, m[1]);
+  const ide = r?.ide[Number(m[2])];
+  if (!ide) return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Riset ini udah kadaluarsa (30 hari). Pakai /tulis aja.", show_alert: true });
+  const dobel = `tuliside:${m[1]}:${m[2]}`;
+  if (await env.KONTEN_KV.get(dobel))
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Ide ini udah ditulis, cek di atas ya 👆" });
+  await env.KONTEN_KV.put(dobel, "1", { expirationTtl: 60 * 60 * 24 * 30 });
+  await tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: `Oke, lagi nulis ide #${Number(m[2]) + 1}...` });
+  await tg(env, "sendChatAction", { chat_id: chatId, action: "typing" });
+  try {
+    const hasil = await askClaude(env, chatId, promptTulis(topikDariIde(ide)));
+    await send(env, chatId, `✍️ Paket konten: ${ide.judul}\n\n${hasil}`, q.message?.message_id);
+  } catch (e) {
+    await env.KONTEN_KV.delete(dobel);
+    await send(env, chatId, `❌ Gagal nulis: ${e instanceof Error ? e.message : String(e)}`, q.message?.message_id);
+  }
+}
+
+async function jalanRiset(env: Env, chatId: number, fokus?: string, replyTo?: number) {
+  try {
+    const r = await risetHarian(env, { model: MODEL, system: SYSTEM, fokus });
+    const teks = formatRiset(r);
+    // Pesan terakhir yang bawa tombol; potong kalau kepanjangan.
+    const awal = teks.length > 4000 ? teks.slice(0, teks.length - 4000) : "";
+    if (awal) await send(env, chatId, awal, replyTo);
+    await tg(env, "sendMessage", {
+      chat_id: chatId,
+      text: teks.slice(awal.length),
+      reply_parameters: replyTo && !awal ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
+      link_preview_options: { is_disabled: true },
+      reply_markup: tombolRiset(r),
+    });
+  } catch (e) {
+    console.error(e);
+    await send(env, chatId, `❌ Riset konten gagal: ${(e instanceof Error ? e.message : String(e)).slice(0, 1500)}`, replyTo);
+  }
 }
 
 // Grup Kantor PGV = chat id pertama di allowlist yang diawali "-".
@@ -342,9 +395,14 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
       }
     }
     if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
+    if (cmd.cmd === "riset") {
+      await send(env, msg.chat.id, "🔎 Oke, lagi riset tren. Biasanya 1-3 menit.", msg.message_id);
+      await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
+      return jalanRiset(env, msg.chat.id, cmd.arg || undefined, msg.message_id);
+    }
     if (!cmd.arg) return send(env, msg.chat.id, `Tulis sesuatu setelah /${cmd.cmd} ya.\n\n${HELP}`, msg.message_id);
     if (cmd.cmd === "ide") prompt = `Kasih 5-7 ide konten + angle + hook 3 detik pertama + referensi viral (link asli) untuk: ${cmd.arg}`;
-    else if (cmd.cmd === "tulis") prompt = `Tulis paket konten lengkap untuk topik ini: ${cmd.arg}\nIsi: script video 15-45 detik (hook, adegan, teks layar, VO, saran audio, shot list), carousel 5-8 slide, post panjang 120-250 kata, thread 4-7 bagian, caption IG & TikTok + hashtag + CTA WA.`;
+    else if (cmd.cmd === "tulis") prompt = promptTulis(cmd.arg);
     else prompt = cmd.arg;
   } else if (isPrivate || mentioned || replyToMe) {
     prompt = text.replace(new RegExp(`@${me}`, "ig"), "").trim();
@@ -405,8 +463,13 @@ export default {
         await env.KONTEN_FLOW.create({ id: `drive-${c.scheduledTime}`, params: { job: "drive", origin: "https://konten.puncakgovillas.com" } });
       return;
     }
-    // Tiap hari 08:00 WIB: laporan iklan kemarin, Senin ditambah rekap 7 hari.
-    if (c.cron === CRON_IKLAN) return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
+    // Tiap hari 08:00 WIB: riset konten harian (di Workflow karena web search bisa lama),
+    // lalu laporan iklan kemarin (Senin ditambah rekap 7 hari).
+    if (c.cron === CRON_IKLAN) {
+      if (grupId(env))
+        await env.KONTEN_FLOW.create({ id: `riset-${c.scheduledTime}`, params: { job: "riset", origin: "https://konten.puncakgovillas.com" } }).catch(console.error);
+      return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
+    }
     // Senin 08:00 WIB: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
     if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
   },
@@ -491,6 +554,10 @@ export default {
 export class KontenFlow extends WorkflowEntrypoint<Env, FlowParams> {
   async run(event: WorkflowEvent<FlowParams>, step: WorkflowStep) {
     await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "15 minutes" }, async () => {
+      if (event.payload.job === "riset") {
+        await jalanRiset(this.env, grupId(this.env));
+        return "ok";
+      }
       if (event.payload.job === "drive") {
         await jalanCekDrive(this.env);
         return "ok";
