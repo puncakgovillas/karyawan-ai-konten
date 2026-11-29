@@ -8,8 +8,11 @@ Aturan pindah:
 - Folder villa ada di antrian lama "1. Siap PDF" -> pindah ke "1. Done PDF" lama (sebelahnya).
 - Folder villa ada di folder mitra (mis. "Mitra PGV/Nival/CH 65") -> pindah ke "1. Done PDF"
   DI DALAM folder mitra itu (dibikin otomatis kalau belum ada), biar mitranya tau mana yang udah.
-- Folder yang udah ada di dalam "1. Done PDF" dilewatin. File penanda dibiarin (jadi catatan buat mitra).
+- Setelah dipindah, file penanda diganti nama jadi DIPINDAH (tetap jadi catatan buat mitra), biar kalau
+  foldernya dibalikin ke "1. Siap PDF" buat update foto/harga, nggak langsung kepindah lagi sebelum
+  PDF-nya dibikin ulang (Karyawan AI bikin penanda baru setelah beres).
 """
+import datetime
 
 import sys
 
@@ -17,6 +20,7 @@ sys.path.insert(0, __file__.rsplit("/", 2)[0] + "/editor")
 from edit import FOLDER, drive  # noqa: E402  (token Drive & helper sama dengan editor konten)
 
 MARKER = "✅ Sudah dibikin PDF"  # nama file penanda (txt/Doc), dicocokin pakai "contains"
+DIPINDAH = "📁 Udah dipindah ke Done PDF"  # nama penanda setelah dipindah (nggak cocok sama MARKER)
 DONE = "1. Done PDF"
 SIAP_LAMA = "1AMrQbqE3m5hd_7-fVkmlLZNketRnu9QY"
 DONE_LAMA = "1ltC2vcdY7rLqnNdFrT1RQ6pBeGbvmRop"
@@ -56,15 +60,19 @@ def done_folder(parent_id):
     return r.json()["id"]
 
 
+def tandai_dipindah(marker_id):
+    tgl = datetime.datetime.utcnow() + datetime.timedelta(hours=7)
+    drive("PATCH", f"files/{marker_id}", params={"supportsAllDrives": True, "fields": "id"},
+          json={"name": f"{DIPINDAH} {tgl:%d-%m-%Y}.txt"})
+
+
 def main():
     markers = find(f"name contains '{q(MARKER)}' and trashed = false")
     pindah = gagal = 0
-    seen = set()
     for m in markers:
-        for vid in m.get("parents", []):
-            if vid in seen:
-                continue
-            seen.add(vid)
+        if not m.get("name", "").startswith(MARKER):
+            continue
+        for vid in m.get("parents", [])[:1]:
             try:
                 v = meta(vid)
                 if v.get("mimeType") != FOLDER or not v.get("parents"):
@@ -72,10 +80,12 @@ def main():
                 gid = v["parents"][0]
                 g = meta(gid)
                 if g.get("name") == DONE or gid == DONE_LAMA:
-                    continue  # udah di Done
+                    tandai_dipindah(m["id"])  # udah di Done (dipindah manual / run lama)
+                    continue
                 tujuan = done_folder(gid)
                 drive("PATCH", f"files/{vid}", params={"addParents": tujuan, "removeParents": gid,
                                                         "supportsAllDrives": True, "fields": "id"})
+                tandai_dipindah(m["id"])
                 print(f"OK  {g.get('name')}/{v['name']} -> {DONE}")
                 pindah += 1
             except Exception as e:  # satu gagal jangan bikin yang lain berhenti

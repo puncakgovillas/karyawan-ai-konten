@@ -86,4 +86,5 @@ Ini beda sama Periset Mingguan (scheduled task Senin pagi yang bikin sheet Kalen
 Connector Drive Claude nggak boleh mindahin folder yang bukan dia bikin. Jadi Karyawan AI PDF Villa cuma naruh file
 penanda `✅ Sudah dibikin PDF` di folder villa yang udah beres (PDF + website). Workflow `pindah-done.yml` (tiap jam, token
 Drive dari Worker konten, kunci `EDITOR_KEY` yang sama dengan editor) mindahin folder itu:
-antrian lama `1. Siap PDF` -> `1. Done PDF` lama; folder mitra (`Mitra PGV/<mitra>/<villa>`) -> `<mitra>/1. Done PDF`.
+antrian lama `1. Siap PDF` -> `1. Done PDF` lama; folder pengelola (`1. Siap PDF/Mitra Nival/<villa>`) -> `Mitra Nival/1. Done PDF`.
+Setelah dipindah, penandanya diganti nama jadi `📁 Udah dipindah ke Done PDF <tgl>.txt`, jadi folder yang dibalikin ke `1. Siap PDF` buat update foto/harga nggak langsung kepindah lagi.
