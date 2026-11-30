@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   ambil:
@@ -23,8 +23,9 @@ jobs:
         env:
           EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
           WORKER_URL: https://konten.puncakgovillas.com
-      - uses: actions/upload-artifact@v4
-        with:
-          name: foto-villa
-          path: out/
-          retention-days: 1
+      # artifact nggak bisa didownload dari sandbox Claude, jadi foto ditaruh sementara di branch ini (dihapus lagi abis PDF jadi)
+      - name: Simpen foto ke branch
+        run: |
+          rm -rf tmp-foto && mv out tmp-foto
+          git config user.name "pgv-bot" && git config user.email "bot@puncakgovillas.com"
+          git add tmp-foto && git commit -qm "tmp: foto bahan PDF villa" && git push -q origin HEAD:${GITHUB_REF_NAME}
