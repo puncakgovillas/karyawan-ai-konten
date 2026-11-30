@@ -19,5 +19,11 @@
   "FLORA": {"pakai": "Cinta Flora Village"},
   "CH CRISTANTUM": {"pakai": "CS Chrisantum"},
   "CS ALODIA": {"pakai": "CS Adia"},
-  "ALODIA": {"pakai": "CS Adia"}
+  "ALODIA": {"pakai": "CS Adia"},
+  "CS ADENA": {"pakai": "CS Dena", "web": "Villa Dena", "jangan_upload": true},
+  "CS GARDEN CITEKO": {"pakai": "CS Garden", "web": "Villa Garden", "jangan_upload": true},
+  "CS LEMBAH 76": {"pakai": "CS Lembah 76", "web": "Villa CS Lembah 76", "_catatan": "BEDA dari Villa 76"},
+  "CS ADEM 2": {"pakai": "CS Adem 2", "web": "Villa CS Adem 2", "_catatan": "BEDA dari Villa Adem 2 (30ony15)"},
+  "CS CASA DREAM": {"pakai": "CS Dream", "web": "Villa CS DREAM", "jangan_upload": true},
+  "CS ASIH": {"pakai": "Villa kasih", "web": "Villa kasih", "jangan_upload": true}
 }
