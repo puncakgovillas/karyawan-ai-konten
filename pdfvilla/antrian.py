@@ -271,8 +271,10 @@ def main():
         if not web_m and web_ok:
             item["kandidat_web"] = kandidat(key((al or {}).get("web") or nama_pakai or fo["name"]), [w["name"] for w in web])
 
-        # Ditunda Claude (nunggu pemilik) & belum ada file baru setelah itu -> jangan dikerjain ulang
-        if tunda and status != "C":
+        # Ditunda Claude (nunggu pemilik) & belum ada file baru setelah itu -> jangan dikerjain ulang.
+        # Berlaku juga buat status C (PDF ada) yang bakal jadi upload / nama_ragu / cek_setor;
+        # yang udah ✅ atau udah di Done tetap lewat jalur biasa.
+        if tunda and not (status == "C" and (ada_marker or v["lokasi"] == "done")):
             t_tunda = max(f["createdTime"] for f in tunda)
             if not any(max(f["createdTime"], f["modifiedTime"]) > t_tunda for f in isi):
                 item["alasan_tunda"] = sorted(tunda, key=lambda f: f["createdTime"])[-1]["name"]
