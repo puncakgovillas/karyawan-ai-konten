@@ -1,4 +1,5 @@
 import { Composition, Folder } from "remotion";
+import { OverlayPGV, hitungMetadataOverlay } from "./OverlayPGV/OverlayPGV";
 import { PromoVilla, hitungMetadata } from "./PromoVilla/PromoVilla";
 
 export const RemotionRoot: React.FC = () => {
@@ -26,6 +27,22 @@ export const RemotionRoot: React.FC = () => {
           kontak: "WA 088 9393 9090",
           akun: "@puncakgovillas",
           musik: "",
+        }}
+      />
+      {/* Motion grafik transparan (MOV ProRes 4444) buat ditumpuk di CapCut. */}
+      <Composition
+        id="OverlayPGV"
+        component={OverlayPGV}
+        durationInFrames={120}
+        fps={30}
+        width={1080}
+        height={1920}
+        calculateMetadata={hitungMetadataOverlay}
+        defaultProps={{
+          label: "FASILITAS",
+          judul: "Villa Private Pool",
+          poin: ["Kolam renang pribadi", "Karaoke & BBQ", "View gunung"],
+          detik: 4,
         }}
       />
     </Folder>
