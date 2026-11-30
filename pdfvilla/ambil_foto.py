@@ -37,7 +37,7 @@ def semua_foto(fid):
 
 
 for baris in Path(__file__).with_name("ambil_foto.txt").read_text().splitlines():
-    if not baris.strip():
+    if not baris.strip() or baris.startswith("#"):
         continue
     nama, fid = [x.strip() for x in baris.split("|")]
     dest = Path("out") / nama
