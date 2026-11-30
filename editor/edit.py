@@ -35,6 +35,7 @@ SIAP_ID = "1aCr88qGCAHK3bjgvvtRw3upZl7pejmK8"
 SELESAI = "Sudah Diedit"
 MUSIK = "Musik"
 GAGAL = "[GAGAL] "
+CAPCUT = "CapCut"  # folder "CapCut Drafts"/"CapCut Materials" punya CapCut desktop, jangan diedit/dipindah
 FOLDER = "application/vnd.google-apps.folder"
 DOC = "application/vnd.google-apps.document"
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
@@ -352,7 +353,9 @@ def main():
         konten = [
             f
             for f in isi
-            if f["mimeType"] == FOLDER and f["name"] not in (SELESAI, MUSIK) and not f["name"].startswith(GAGAL)
+            if f["mimeType"] == FOLDER
+            and f["name"] not in (SELESAI, MUSIK)
+            and not f["name"].startswith((GAGAL, CAPCUT))
         ]
         if not konten:
             print("Nggak ada bahan baru.")
