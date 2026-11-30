@@ -95,6 +95,8 @@ GitHub Actions `.github/workflows/editor.yml` jalan tiap 2 jam (atau manual lewa
 - Foto: crop 4:5, kontras & warna dirapihin, logo, teks hook di foto pertama. 2+ foto (tanpa video) diposting sebagai carousel (maks 10).
 - Hasil di-upload ke `04 Siap Posting/<nama konten>`, caption ikut dicopy, folder bahan pindah ke `Sudah Diedit`. Gagal = folder dikasih awalan `[GAGAL] `.
 
+- Video promo villa (Remotion): kalau folder ada `promo.txt` (nama, lokasi, weekday, weekend, kapasitas, fasilitas, kontak, akun), foto-fotonya dirender jadi `hasil_promo.mp4` 9:16 pakai template `video/` (lihat `video/README.md`). Karena ada video, preview grup otomatis jadi Reels/Shorts/TikTok.
+
 Butuh: secret repo `EDITOR_KEY` = secret Worker `EDITOR_KEY` (string acak bikinan sendiri), dan Drive udah disambung via `/sambungdrive`.
 
 ## Riset Konten harian
