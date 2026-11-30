@@ -1,0 +1,30 @@
+name: Ambil foto villa (bahan PDF)
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["pdfvilla/ambil_foto.txt"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ambil:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt pillow-heif
+      - run: python pdfvilla/ambil_foto.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+      - uses: actions/upload-artifact@v4
+        with:
+          name: foto-villa
+          path: out/
+          retention-days: 1
