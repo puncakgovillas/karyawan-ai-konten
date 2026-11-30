@@ -22,7 +22,8 @@ type Deps = {
 /** Return jumlah konten baru yang dikirim ke grup. */
 export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number> {
   const folders = (await listChildren(env, SIAP_POSTING_ID)).filter(
-    (f) => isFolder(f) && f.name !== FOLDER_TAYANG && f.name !== FOLDER_BATAL,
+    // Folder "CapCut ..." itu tempat project CapCut desktop, bukan konten.
+    (f) => isFolder(f) && f.name !== FOLDER_TAYANG && f.name !== FOLDER_BATAL && !f.name.startsWith("CapCut"),
   );
   let n = 0;
   for (const folder of folders) {
