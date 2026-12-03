@@ -39,7 +39,16 @@ def semua_foto(fid):
 for baris in Path(__file__).with_name("ambil_foto.txt").read_text().splitlines():
     if not baris.strip() or baris.startswith("#"):
         continue
-    nama, fid = [x.strip() for x in baris.split("|")]
+    bagian = [x.strip() for x in baris.split("|")]
+    if bagian[0] == "file":  # file|<nama simpan>|<fileId> -> download mentah (PDF, template)
+        Path("out/file").mkdir(parents=True, exist_ok=True)
+        r = requests.get(f"{API}/files/{bagian[2]}", params={"alt": "media", "supportsAllDrives": True},
+                         headers={"Authorization": f"Bearer {token()}"}, timeout=600)
+        r.raise_for_status()
+        (Path("out/file") / bagian[1]).write_bytes(r.content)
+        print(f"file {bagian[1]}: {len(r.content)} byte")
+        continue
+    nama, fid = bagian
     dest = Path("out") / nama
     dest.mkdir(parents=True, exist_ok=True)
     n = 0
