@@ -1,5 +1,6 @@
+file|qirin.pdf|1t9LpBQsp5HHV28WHxmLdnn_XcxPg97Ro
 file|elci.pdf|1ymqWT-uw_ROdLsMLbWcy-MvqcDl5CKbC
 file|build_villa_pdf.py|1XiSJ5073VIxHvvqooJxIEW96GqmN06Ch
 file|bar_wm.png|1MMxheaVVBEjThckzNkrrPftptS_K-7GH
 file|logo_wm.png|1YiVOsInyv9hEm87TBIAIU9bKtJ35RcRt
-# 2026-12-03T07:30 elci spek
+# 2026-12-03T07:35 elci spek + qirin setor
