@@ -20,6 +20,7 @@ export interface PubEnv {
   TIKTOK_CLIENT_SECRET?: string;
   TIKTOK_MODE?: string; // "draft" (default: masuk inbox TikTok, Yunus tinggal posting di HP) | "langsung"
   TIKTOK_FOTO?: string; // "1" kalau domain konten.puncakgovillas.com udah diverifikasi di TikTok (wajib buat posting foto)
+  SHORTS_TUJUAN?: string; // platform buat Shorts harian, dipisah koma: YouTube,TikTok,Instagram,Facebook,Threads (default YouTube)
   KONTEN_KV: KVNamespace;
 }
 
@@ -35,6 +36,7 @@ export type Draft = {
   src?: "tg" | "drive"; // asal media; default Telegram
   mime?: string;
   driveFolderId?: string; // subfolder di 04 Siap Posting
+  short?: boolean; // Shorts harian dari video karyawan: tujuannya cuma SHORTS_TUJUAN (default YouTube)
 };
 
 export const draftKey = (id: string) => `post:${id}`;
@@ -312,6 +314,10 @@ export async function daftarTujuan(env: PubEnv, d: Draft): Promise<Tujuan[]> {
       label: tiktokMode(env) === "draft" ? "TikTok (draft)" : "TikTok",
       jalan: (u, us) => postTikTok(env, d, d.kind === "carousel" ? us : [u]),
     });
+  if (d.short) {
+    const boleh = (env.SHORTS_TUJUAN || "YouTube").toLowerCase().split(",").map((x) => x.trim());
+    return t.filter((x) => boleh.includes(x.nama.toLowerCase()));
+  }
   return t;
 }
 

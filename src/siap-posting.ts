@@ -12,9 +12,17 @@ const isMedia = (f: DriveFile) => f.mimeType.startsWith("image/") || f.mimeType.
 const isCaption = (f: DriveFile) =>
   f.mimeType === "application/vnd.google-apps.document" || f.mimeType === "text/plain";
 
+// Folder "Short <YYYY-MM-DD> - <keterangan>" = video momen harian karyawan (dari 03 Bahan Mentah/Shorts Harian).
+// Biar Shorts tayang rutin tiap hari (bukan numpuk sehari), preview-nya maks 1 per hari; sisanya antri besok.
+export const PREFIX_SHORT = "Short ";
+export const isShort = (nama: string) => nama.startsWith(PREFIX_SHORT);
+const KETERANGAN = "keterangan.txt";
+export const hariWib = (t = Date.now()) => new Date(t + 7 * 3600_000).toISOString().slice(0, 10);
+export const kunciShortHariIni = () => `shorts:hari:${hariWib()}`;
+
 type Deps = {
   chatId: number;
-  buatCaption: (topik: string) => Promise<string>;
+  buatCaption: (topik: string, short?: boolean) => Promise<string>;
   saveDraft: (d: Draft) => Promise<void>;
   kirimPreview: (d: Draft, catatan: string) => Promise<void>;
 };
@@ -29,6 +37,8 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
   for (const folder of folders) {
     const seenKey = `drive:seen:${folder.id}`;
     if (await env.KONTEN_KV.get(seenKey)) continue;
+    const short = isShort(folder.name);
+    if (short && (await env.KONTEN_KV.get(kunciShortHariIni()))) continue; // jatah Short hari ini udah, lanjut besok
 
     const isi = await listChildren(env, folder.id);
     const media = isi.filter(isMedia);
@@ -39,8 +49,13 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     const foto = media.filter((f) => f.mimeType.startsWith("image/")).slice(0, 10);
     const carousel = !video && foto.length >= 2;
     const pilih = video ?? foto[0];
-    const capFile = isi.find(isCaption);
+    const capFile = isi.find((f) => isCaption(f) && f.name !== KETERANGAN);
     let caption = capFile ? await readText(env, capFile) : "";
+    if (!caption && short) {
+      const ketFile = isi.find((f) => f.name === KETERANGAN);
+      const ket = ketFile ? await readText(env, ketFile) : "";
+      caption = await deps.buatCaption(ket || "momen harian tim PuncakGoVillas (nggak ada keterangan)", true);
+    }
     if (!caption) caption = await deps.buatCaption(folder.name);
 
     const d: Draft = {
@@ -54,13 +69,16 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
       src: "drive",
       mime: pilih.mimeType,
       driveFolderId: folder.id,
+      short: short || undefined,
     };
     await deps.saveDraft(d);
     await env.KONTEN_KV.put(seenKey, d.id, { expirationTtl: 60 * 60 * 24 * 90 });
+    if (short) await env.KONTEN_KV.put(kunciShortHariIni(), d.id, { expirationTtl: 60 * 60 * 48 });
 
     const dipakai = carousel ? foto.length : 1;
     const lain = media.length - dipakai;
     const catatan =
+      (short ? `📹 Shorts harian (dari video karyawan)\n` : "") +
       `📁 Dari Drive: 04 Siap Posting / ${folder.name}\n` +
       (carousel ? `🖼 Carousel ${foto.length} foto` : `🎞 File: ${pilih.name}`) +
       (lain > 0 ? `\n(${lain} file lain di folder ini nggak dipakai)` : "") +
@@ -75,4 +93,17 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
 export async function arsipkan(env: DriveEnv, folderId: string, ke: typeof FOLDER_TAYANG | typeof FOLDER_BATAL) {
   const tujuan = await findOrCreateFolder(env, SIAP_POSTING_ID, ke);
   await moveFile(env, { id: folderId, name: "", mimeType: "", parents: [SIAP_POSTING_ID] }, tujuan);
+}
+
+/** Video Shorts yang masih antri: mentah di 03/Shorts Harian + hasil edit di 04 yang belum dipreview. */
+export async function antrianShorts(env: DriveEnv, bahanId: string): Promise<{ mentah: number; siap: number }> {
+  const bahan = await listChildren(env, bahanId);
+  const sh = bahan.find((f) => isFolder(f) && f.name === "Shorts Harian");
+  const mentah = sh
+    ? (await listChildren(env, sh.id)).filter((f) => (f.mimeType.startsWith("video/") || isFolder(f)) && !f.name.startsWith("[GAGAL]")).length
+    : 0;
+  let siap = 0;
+  for (const f of await listChildren(env, SIAP_POSTING_ID))
+    if (isFolder(f) && isShort(f.name) && !(await env.KONTEN_KV.get(`drive:seen:${f.id}`))) siap++;
+  return { mentah, siap };
 }

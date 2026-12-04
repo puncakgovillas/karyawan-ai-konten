@@ -137,3 +137,12 @@ export async function moveFile(env: DriveEnv, f: DriveFile, toFolderId: string) 
     body: "{}",
   });
 }
+
+/** Kasih akses edit folder ke email (karyawan yang upload video). Google kirim email undangan. */
+export async function bagiFolder(env: DriveEnv, folderId: string, email: string) {
+  await api(env, `files/${folderId}/permissions?sendNotificationEmail=true&supportsAllDrives=true`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ role: "writer", type: "user", emailAddress: email }),
+  });
+}

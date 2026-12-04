@@ -21,6 +21,9 @@ id = "cc18ee4547aa44b69aeb7159ef1eb813"
 [vars]
 # Bukan rahasia: Client key app TikTok "PGV Konten" (Sandbox "PGV Bot"). TIKTOK_CLIENT_SECRET tetap secret.
 TIKTOK_CLIENT_KEY = "sbawljsgfxfu9khf8a"
+# Platform buat Shorts harian (video momen karyawan dari Drive "03 Bahan Mentah/Shorts Harian"), dipisah koma.
+# Pilihan: YouTube,TikTok,Instagram,Facebook,Threads
+SHORTS_TUJUAN = "YouTube"
 GOOGLE_CLIENT_ID = "80916124949-vo684cn8ik3qi503tbdud6pdq0l1l189.apps.googleusercontent.com"
 
 # Workflow buat ngerjain jawaban AI yang lama (> 30 detik).
@@ -34,4 +37,5 @@ crons = [
   "0 1 * * MON",   # Senin 08:00 WIB: perpanjang token Threads
   "*/30 * * * *",  # cek folder Drive 04 Siap Posting (harus sama dengan CRON_DRIVE di index.ts)
   "0 1 * * *",     # tiap hari 08:00 WIB: riset konten harian + laporan iklan (Senin + rekap 7 hari); harus sama dengan CRON_IKLAN di index.ts
+  "0 8 * * *",     # tiap hari 15:00 WIB: ingetin kalau belum ada video Shorts hari ini (CRON_SHORTS di index.ts)
 ]
