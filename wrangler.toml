@@ -35,7 +35,6 @@ class_name = "KontenFlow"
 [triggers]
 crons = [
   "0 1 * * MON",   # Senin 08:00 WIB: perpanjang token Threads
-  "*/30 * * * *",  # cek folder Drive 04 Siap Posting (harus sama dengan CRON_DRIVE di index.ts)
+  "*/30 * * * *",  # cek folder Drive 04 Siap Posting + jam 15:00 WIB ingetin Shorts harian (harus sama dengan CRON_DRIVE di index.ts)
   "0 1 * * *",     # tiap hari 08:00 WIB: riset konten harian + laporan iklan (Senin + rekap 7 hari); harus sama dengan CRON_IKLAN di index.ts
-  "0 8 * * *",     # tiap hari 15:00 WIB: ingetin kalau belum ada video Shorts hari ini (CRON_SHORTS di index.ts)
 ]

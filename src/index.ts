@@ -36,7 +36,9 @@ export interface Env {
 const MODEL = "claude-opus-5-5";
 const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset", "aksesshorts", "shorts"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
-const CRON_SHORTS = "0 8 * * *"; // 15:00 WIB: ingetin kalau hari ini belum ada video Shorts (harus sama dengan wrangler.toml)
+// Pengingat Shorts numpang di cron Drive (*/30) jam 08:00 UTC = 15:00 WIB, biar nggak nambah cron trigger
+// (jatah cron trigger akun Cloudflare gratis terbatas, nambah cron bikin deploy gagal).
+const JAM_INGET_SHORTS_UTC = 8;
 const BAHAN_MENTAH_ID = "1AO0nGW3OJGQ1a6mV3kfKJkarsxbga08k"; // Drive "03 Bahan Mentah"
 const SHORTS_HARIAN = "Shorts Harian";
 
@@ -541,6 +543,8 @@ export default {
   async scheduled(c: ScheduledController, env: Env) {
     // Tiap 30 menit: cek folder Drive 04 Siap Posting (di Workflow karena nulis caption pakai AI bisa lama).
     if (c.cron === CRON_DRIVE) {
+      const jam = new Date(c.scheduledTime);
+      if (jam.getUTCHours() === JAM_INGET_SHORTS_UTC && jam.getUTCMinutes() < 30) await ingetinShorts(env).catch(console.error);
       if (await driveSiap(env))
         await env.KONTEN_FLOW.create({ id: `drive-${c.scheduledTime}`, params: { job: "drive", origin: "https://konten.puncakgovillas.com" } });
       return;
@@ -552,7 +556,6 @@ export default {
         await env.KONTEN_FLOW.create({ id: `riset-${c.scheduledTime}`, params: { job: "riset", origin: "https://konten.puncakgovillas.com" } }).catch(console.error);
       return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
     }
-    if (c.cron === CRON_SHORTS) return ingetinShorts(env).catch(console.error);
     // Senin 08:00 WIB: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
     if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
   },
