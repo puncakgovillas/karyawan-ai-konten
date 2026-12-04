@@ -14,6 +14,11 @@ Struktur yang dibaca:
       promo.txt (opsional)  kalau ada, foto-fotonya dijadiin video promo villa 9:16 pakai Remotion (folder video/).
                             Isinya baris "kunci: nilai": nama, lokasi, weekday, weekend, kapasitas,
                             fasilitas (pisah koma, 1 per foto setelah foto pertama), kontak, akun.
+    Shorts Harian/          video momen harian dari karyawan (orang survei, tamu dateng ke kantor, dll).
+                            1 file video = 1 Short. Mau gabung beberapa klip jadi 1 Short? taruh di subfolder.
+                            Nama file/subfolder = keterangan buat caption (mis. "survei CH 107.mp4"); nama bawaan HP
+                            (VID_2026...) tetap jalan, captionnya aja yang lebih umum. Video tidur nggak dipotong,
+                            dikasih latar blur. Hasil: 04 Siap Posting/"Short <tanggal> - <keterangan>".
 Setelah diedit, subfolder pindah ke "03 Bahan Mentah/Sudah Diedit". Kalau gagal, namanya dikasih awalan "[GAGAL] ".
 """
 
@@ -24,7 +29,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import re
 import textwrap
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
@@ -35,6 +42,8 @@ SIAP_ID = "1aCr88qGCAHK3bjgvvtRw3upZl7pejmK8"
 SELESAI = "Sudah Diedit"
 MUSIK = "Musik"
 GAGAL = "[GAGAL] "
+SHORTS = "Shorts Harian"  # video momen harian karyawan -> YouTube Shorts
+SHORTS_MAX_DETIK = 60
 CAPCUT = "CapCut"  # folder "CapCut Drafts"/"CapCut Materials" punya CapCut desktop, jangan diedit/dipindah
 FOLDER = "application/vnd.google-apps.folder"
 DOC = "application/vnd.google-apps.document"
@@ -170,13 +179,24 @@ def punya_audio(p: Path) -> bool:
 
 
 # ---------- video ----------
-def edit_video(klip: list[Path], kerja: Path, logo: Path | None, musik: Path | None, hook: str) -> Path:
-    jatah = max(3.0, MAX_DETIK / len(klip))  # bagi rata durasi maksimal ke tiap klip
+def edit_video(
+    klip: list[Path], kerja: Path, logo: Path | None, musik: Path | None, hook: str,
+    max_detik: float = MAX_DETIK, blur: bool = False, vol_musik: float = 0.25,
+) -> Path:
+    """blur=True: video nggak dipotong ke 9:16, sisanya diisi latar blur (aman buat video tidur / orang di pinggir frame)."""
+    jatah = max(3.0, max_detik / len(klip))  # bagi rata durasi maksimal ke tiap klip
     norm = []
     for i, k in enumerate(klip):
         o = kerja / f"n{i}.mp4"
         t = min(durasi(k) or jatah, jatah)
-        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},fps=30,setsar=1,eq=contrast=1.05:saturation=1.1,format=yuv420p"
+        warna = "fps=30,setsar=1,eq=contrast=1.05:saturation=1.1,format=yuv420p"
+        if blur:
+            vf = (
+                f"split[a][b];[a]scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},boxblur=30:2[bg];"
+                f"[b]scale={W}:{H}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,{warna}"
+            )
+        else:
+            vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},{warna}"
         cmd = ["ffmpeg", "-y", "-i", str(k)]
         if not punya_audio(k):
             cmd += ["-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo"]
@@ -208,7 +228,7 @@ def edit_video(klip: list[Path], kerja: Path, logo: Path | None, musik: Path | N
     if musik:
         idx = len(inputs) // 2
         inputs += ["-stream_loop", "-1", "-i", str(musik)]
-        filters.append(f"[{idx}:a]volume=0.25[m];{achain}[m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a1]")
+        filters.append(f"[{idx}:a]volume={vol_musik}[m];{achain}[m]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[a1]")
         achain = "[a1]"
 
     hasil = kerja / "hasil_reels.mp4"
@@ -341,6 +361,68 @@ def proses(konten, logo, musik_list, selesai_id):
     print(f"  ✅ {nama}: {len(hasil)} file hasil edit di 04 Siap Posting")
 
 
+# ---------- Shorts harian dari karyawan ----------
+NAMA_HP = re.compile(r"^(vid|img|pxl|mov|mvi|dsc|dji|gopr|video|whatsapp video|snapchat|screen ?recording|rec)?([\s_\-.0-9:()]|\bat\b)*$", re.I)
+
+
+def keterangan(nama: str) -> str:
+    """Nama file -> keterangan buat caption. Nama bawaan HP (VID_20261204_101500) dianggap kosong."""
+    k = Path(nama).stem if "." in nama[-6:] else nama
+    k = re.sub(r"[_]+", " ", k).strip()
+    return "" if NAMA_HP.match(k) else k[:60]
+
+
+def tanggal_wib() -> str:
+    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+
+
+def proses_short(item, shorts_id, logo, musik_list, arsip_id):
+    nama = item["name"]
+    if item["mimeType"] == FOLDER:
+        video = [f for f in children(item["id"]) if f["mimeType"].startswith("video/")]
+        if not video:
+            print(f"- Short {nama}: subfolder belum ada video, dilewatin")
+            return
+    else:
+        video = [item]
+    ket = keterangan(nama)
+    judul = f"Short {tanggal_wib()} - {ket or 'momen harian'}"
+    print(f"- {judul}: {len(video)} klip", flush=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        kerja = Path(tmp)
+        klip = [download(f, kerja / f"v{i}{Path(f['name']).suffix or '.mp4'}") for i, f in enumerate(video)]
+        musik = download(random.choice(musik_list), kerja / "musik.mp3") if musik_list else None
+        # Suara asli (orang ngobrol, suasana) yang utama, musik pelan banget di belakang.
+        hasil = edit_video(klip, kerja, logo, musik, "", max_detik=SHORTS_MAX_DETIK, blur=True, vol_musik=0.08)
+        jadi = kerja / "short.mp4"
+        hasil.rename(jadi)
+        tujuan = folder(SIAP_ID, judul)
+        upload(jadi, tujuan, "video/mp4")
+        if ket:
+            ket_file = kerja / "keterangan.txt"
+            ket_file.write_text(ket)
+            upload(ket_file, tujuan, "text/plain")
+    move(item["id"], shorts_id, arsip_id)
+    print(f"  ✅ {judul} di 04 Siap Posting")
+
+
+def proses_shorts(shorts_id, logo, musik_list, selesai_id):
+    isi = [
+        f for f in children(shorts_id)
+        if (f["mimeType"].startswith("video/") or f["mimeType"] == FOLDER) and not f["name"].startswith(GAGAL)
+    ]
+    if not isi:
+        print("Nggak ada video Shorts baru.")
+        return
+    arsip_id = folder(selesai_id, SHORTS)
+    for item in isi:
+        try:
+            proses_short(item, shorts_id, logo, musik_list, arsip_id)
+        except Exception as e:
+            print(f"  ❌ Short {item['name']}: {e}", flush=True)
+            rename(item["id"], GAGAL + item["name"])
+
+
 def main():
     isi = children(BAHAN_ID)
     selesai_id = folder(BAHAN_ID, SELESAI)
@@ -354,7 +436,7 @@ def main():
             f
             for f in isi
             if f["mimeType"] == FOLDER
-            and f["name"] not in (SELESAI, MUSIK)
+            and f["name"] not in (SELESAI, MUSIK, SHORTS)
             and not f["name"].startswith((GAGAL, CAPCUT))
         ]
         if not konten:
@@ -365,6 +447,7 @@ def main():
             except Exception as e:  # satu konten gagal jangan ngeblok yang lain
                 print(f"  ❌ {k['name']}: {e}", flush=True)
                 rename(k["id"], GAGAL + k["name"])
+        proses_shorts(folder(BAHAN_ID, SHORTS), logo, musik_list, selesai_id)
 
 
 if __name__ == "__main__":

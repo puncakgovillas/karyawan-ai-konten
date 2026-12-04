@@ -2,8 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
 import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
-import { driveSiap, driveToken, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
-import { arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG } from "./siap-posting";
+import { bagiFolder, driveSiap, driveToken, findOrCreateFolder, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
+import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, kunciShortHariIni } from "./siap-posting";
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
 import { akunMeta, akunThreads, getDraft, labelTujuan, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 import { akunYouTube } from "./youtube";
@@ -28,13 +28,17 @@ export interface Env {
   TIKTOK_CLIENT_SECRET?: string;
   TIKTOK_MODE?: string; // "draft" (default, masuk inbox TikTok) | "langsung"
   TIKTOK_FOTO?: string; // "1" kalau domain udah diverifikasi di TikTok (buat posting foto)
+  SHORTS_TUJUAN?: string; // platform Shorts harian (default YouTube), lihat wrangler.toml
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset", "aksesshorts", "shorts"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
+const CRON_SHORTS = "0 8 * * *"; // 15:00 WIB: ingetin kalau hari ini belum ada video Shorts (harus sama dengan wrangler.toml)
+const BAHAN_MENTAH_ID = "1AO0nGW3OJGQ1a6mV3kfKJkarsxbga08k"; // Drive "03 Bahan Mentah"
+const SHORTS_HARIAN = "Shorts Harian";
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -162,6 +166,8 @@ Di grup, mention aku atau reply pesanku buat negur/revisi.
 /sambungyoutube : sambungin channel YouTube (sekali aja)
 /sambungtiktok : sambungin akun TikTok (sekali aja)
 /cekdrive : cek folder Drive 04 Siap Posting sekarang (otomatis tiap 30 menit juga)
+/shorts : cek antrian video Shorts harian + link folder upload karyawan
+/aksesshorts <email> : kasih karyawan akses upload ke folder Drive "Shorts Harian"
 /akun : cek akun IG, FB, Threads, YouTube & TikTok yang kesambung
 /iklan [hari ini|kemarin|7 hari|30 hari] : laporan iklan Meta + saran (cuma baca, nggak ngubah apa-apa)
 /iklan akun : cek akun iklan yang kesambung
@@ -326,11 +332,15 @@ async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
   if (!chatId || !(await driveSiap(env))) return 0;
   return cekSiapPosting(env, {
     chatId,
-    buatCaption: (topik) =>
+    buatCaption: (topik, short) =>
       askClaude(
         env,
         chatId,
-        `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
+        short
+          ? `Tulis SATU caption YouTube Shorts buat video momen harian asli tim PuncakGoVillas (behind the scenes sewa villa di Puncak), keterangan dari karyawan: "${topik}". ` +
+            `Baris pertama = judul pendek (maks 60 karakter) yang bikin penasaran, lalu 1-2 kalimat santai, CTA WA, 3-6 hashtag. ` +
+            `Jangan ngarang nama villa, harga, atau kejadian yang nggak disebut di keterangan. Balas caption-nya saja tanpa pengantar.`
+          : `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
       ),
     saveDraft: (d) => saveDraft(env, d),
     kirimPreview: (d, catatan) => kirimPreview(env, d, undefined, catatan),
@@ -416,6 +426,7 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
       await cek("YouTube", await youtubeSiap(env), "belum disambungin, ketik /sambungyoutube.", () => akunYouTube(env));
       return cek("TikTok", await tiktokSiap(env), "belum disambungin, ketik /sambungtiktok.", () => akunTikTok(env));
     }
+    if (cmd.cmd === "shorts" || cmd.cmd === "aksesshorts") return handleShorts(env, msg, cmd.cmd, cmd.arg);
     if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
     if (cmd.cmd === "riset") {
       await send(env, msg.chat.id, "🔎 Oke, lagi riset tren. Biasanya 1-3 menit.", msg.message_id);
@@ -442,6 +453,52 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     const detail = e instanceof Anthropic.APIError ? `${e.status ?? ""} ${e.message}` : String(e);
     await send(env, msg.chat.id, `Maaf, lagi error nyambung ke AI. Coba lagi bentar ya.\n\nDetail: ${detail.slice(0, 300)}`, msg.message_id);
   }
+}
+
+// Shorts harian: karyawan upload video mentah ke Drive "03 Bahan Mentah/Shorts Harian".
+async function handleShorts(env: Env, msg: TgMessage, cmd: string, arg: string) {
+  if (!(await driveSiap(env))) return send(env, msg.chat.id, "Drive belum disambungin. Ketik /sambungdrive dulu.", msg.message_id);
+  try {
+    const folderId = await findOrCreateFolder(env, BAHAN_MENTAH_ID, SHORTS_HARIAN);
+    const link = `https://drive.google.com/drive/folders/${folderId}`;
+    if (cmd === "aksesshorts") {
+      if (!bolehApprove(env, msg.from?.id)) return send(env, msg.chat.id, "Cuma Yunus yang bisa ngasih akses folder.", msg.message_id);
+      const email = arg.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return send(env, msg.chat.id, "Tulis email Google karyawannya, misal: /aksesshorts budi@gmail.com", msg.message_id);
+      await bagiFolder(env, folderId, email);
+      return send(env, msg.chat.id, `✅ ${email} sekarang bisa upload ke folder Shorts Harian (dia dapet email undangan dari Google Drive).\n${link}\n\n${CARA_UPLOAD}`, msg.message_id);
+    }
+    const q = await antrianShorts(env, BAHAN_MENTAH_ID);
+    const hariIni = (await env.KONTEN_KV.get(kunciShortHariIni())) ? "✅ udah ada" : "belum ada";
+    return send(
+      env,
+      msg.chat.id,
+      `📹 Shorts harian\nHari ini: ${hariIni}\nVideo mentah nunggu diedit: ${q.mentah}\nUdah diedit, antri preview: ${q.siap}\n\nFolder upload karyawan:\n${link}\n\n${CARA_UPLOAD}`,
+      msg.message_id,
+    );
+  } catch (e) {
+    return send(env, msg.chat.id, `❌ ${e instanceof Error ? e.message : String(e)}`, msg.message_id);
+  }
+}
+
+const CARA_UPLOAD = `Cara upload (dari HP):
+1. Buka app Google Drive > folder "Shorts Harian"
+2. Pencet + > Upload > pilih video
+3. Biar caption-nya pas, ganti nama file jadi keterangannya, misal "survei villa CH 107" atau "tamu dateng ke kantor" (opsional)
+1 video = 1 Short. Robot edit tiap 2 jam (9:16, logo, maks 60 detik), preview masuk grup, tayang setelah Yunus pencet ✅. Maks 1 Short per hari, sisanya antri buat besok.`;
+
+// 15:00 WIB: kalau hari ini belum ada Short yang dipreview, ingetin grup.
+async function ingetinShorts(env: Env) {
+  const chat = grupId(env);
+  if (!chat || !(await driveSiap(env)) || (await env.KONTEN_KV.get(kunciShortHariIni()))) return;
+  const q = await antrianShorts(env, BAHAN_MENTAH_ID);
+  if (q.mentah || q.siap) return; // ada yang lagi diedit / antri, nanti juga nongol
+  const folderId = await findOrCreateFolder(env, BAHAN_MENTAH_ID, SHORTS_HARIAN);
+  await send(
+    env,
+    chat,
+    `📹 Hari ini belum ada video buat YouTube Shorts. Ada momen apa hari ini? (orang survei villa, tamu dateng ke kantor, beres-beres villa...)\nUpload video mentahnya ke folder Shorts Harian ya:\nhttps://drive.google.com/drive/folders/${folderId}`,
+  );
 }
 
 async function handleIklan(env: Env, msg: TgMessage, arg: string) {
@@ -495,6 +552,7 @@ export default {
         await env.KONTEN_FLOW.create({ id: `riset-${c.scheduledTime}`, params: { job: "riset", origin: "https://konten.puncakgovillas.com" } }).catch(console.error);
       return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
     }
+    if (c.cron === CRON_SHORTS) return ingetinShorts(env).catch(console.error);
     // Senin 08:00 WIB: perpanjang token Threads biar nggak kadaluarsa (berlaku 60 hari).
     if (env.THREADS_TOKEN) await threadsToken(env, true).catch(console.error);
   },

@@ -124,3 +124,14 @@ ngerjain daftar itu (milih foto, baca doc spek, bikin PDF, upload) tanpa nyari-n
 - Villa yang ada file `⏸ Dilewati ...` (dibikin Claude kalau nunggu pemilik) nggak dikerjain ulang sampai ada file baru.
 - File `🔎 Dicek ...` (Claude ngecek doc berubah tapi harga jual/spek sama, cuma setor/no. pemilik) = file yang lebih lama dianggap beres, nggak perlu PDF ulang.
 - Tes tanpa efek: Actions > workflow ini > Run workflow > centang "dry".
+
+## Shorts harian dari video karyawan
+
+Buat video momen harian (orang survei villa, tamu dateng ke kantor, dll) yang tayang di YouTube Shorts tiap hari.
+
+1. Karyawan upload video mentah ke Drive **03 Bahan Mentah / Shorts Harian** (dari app Google Drive di HP). Kasih akses: `/aksesshorts email@gmail.com` di grup (cuma Yunus).
+2. 1 file video = 1 Short. Mau gabung beberapa klip? taruh di subfolder. Nama file = keterangan buat caption (mis. `survei villa CH 107.mp4`); nama bawaan HP tetap jalan.
+3. Editor (tiap 2 jam) bikin 9:16 tanpa motong orang (video tidur dikasih latar blur), maks 60 detik, logo, suara asli + musik pelan. Hasil ke `04 Siap Posting / Short <tanggal> - <keterangan>`.
+4. Bot kirim preview + caption (ditulis AI dari keterangan) ke grup, **maks 1 Short per hari** biar rutin; sisanya antri besok. Tayang setelah ✅.
+5. Tujuan Shorts diatur di var `SHORTS_TUJUAN` (default `YouTube`; bisa `YouTube,TikTok,Instagram,Facebook`).
+6. Jam 15.00 WIB bot ngingetin grup kalau hari itu belum ada video. `/shorts` buat cek antrian.
