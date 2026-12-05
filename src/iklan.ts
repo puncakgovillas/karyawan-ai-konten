@@ -8,7 +8,8 @@ const GRAPH = "https://graph.facebook.com/v23.0";
 
 export interface IklanEnv {
   META_ADS_TOKEN?: string;
-  META_AD_ACCOUNT?: string; // opsional, mis. act_458633309955132. Kosong = semua akun iklan aktif di token.
+  META_AD_ACCOUNT?: string; // opsional (secret), menimpa AKUN_IKLAN kalau diisi.
+  AKUN_IKLAN?: string; // [vars] wrangler.toml: akun iklan yang dibaca, mis. act_458633309955132. Kosong = semua akun di token.
   ANTHROPIC_API_KEY: string;
 }
 
@@ -32,10 +33,26 @@ type Akun = { id: string; name: string; currency: string; status: number };
 export async function akunIklan(env: IklanEnv): Promise<Akun[]> {
   if (!env.META_ADS_TOKEN) throw new Error("META_ADS_TOKEN belum diisi di Cloudflare (Worker karyawan-ai-konten).");
   const t = env.META_ADS_TOKEN;
-  if (env.META_AD_ACCOUNT) {
-    const id = env.META_AD_ACCOUNT.startsWith("act_") ? env.META_AD_ACCOUNT : `act_${env.META_AD_ACCOUNT}`;
-    const a = await get(id, { fields: "id,name,currency,account_status", access_token: t });
-    return [{ id: a.id, name: a.name, currency: a.currency, status: a.account_status }];
+  const pilih = (env.META_AD_ACCOUNT || env.AKUN_IKLAN || "").trim();
+  if (pilih) {
+    const id = pilih.startsWith("act_") ? pilih : `act_${pilih}`;
+    try {
+      const a = await get(id, { fields: "id,name,currency,account_status", access_token: t });
+      return [{ id: a.id, name: a.name, currency: a.currency, status: a.account_status }];
+    } catch (e) {
+      // Biasanya: system user belum dikasih akses ke akun ini. Kasih tau akun mana yang kebaca token.
+      let bisa = "";
+      try {
+        const j = await get("me/adaccounts", { fields: "id,name", limit: "50", access_token: t });
+        bisa = (j.data ?? []).map((x: any) => `${x.name} (${x.id})`).join(", ");
+      } catch {}
+      throw new Error(
+        `Token iklan belum bisa baca akun ${id}. Tambahin akun itu ke system user pgv-bot ` +
+          `(Business Settings > Pengguna sistem > pgv-bot > Tetapkan aset > Akun iklan, izin lihat performa).` +
+          (bisa ? ` Yang kebaca sekarang: ${bisa}.` : "") +
+          ` Detail: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
   }
   const j = await get("me/adaccounts", { fields: "id,name,currency,account_status", limit: "50", access_token: t });
   const list: Akun[] = (j.data ?? []).map((a: any) => ({ id: a.id, name: a.name, currency: a.currency, status: a.account_status }));

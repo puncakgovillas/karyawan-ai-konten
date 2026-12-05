@@ -24,6 +24,9 @@ TIKTOK_CLIENT_KEY = "sbawljsgfxfu9khf8a"
 # Platform buat Shorts harian (video momen karyawan dari Drive "03 Bahan Mentah/Shorts Harian"), dipisah koma.
 # Pilihan: YouTube,TikTok,Instagram,Facebook,Threads
 SHORTS_TUJUAN = "YouTube"
+# Akun iklan Meta yang dibaca karyawan Iklan: "Abi Adam Idris" (yang aktif). Jangan 296663658903213 (Muhammad Yunus),
+# 51055826 (ditutup), atau Adisha Villas. Ganti di sini kalau pindah akun.
+AKUN_IKLAN = "act_458633309955132"
 GOOGLE_CLIENT_ID = "80916124949-vo684cn8ik3qi503tbdud6pdq0l1l189.apps.googleusercontent.com"
 
 # Workflow buat ngerjain jawaban AI yang lama (> 30 detik).
