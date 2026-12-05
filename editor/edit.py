@@ -63,8 +63,11 @@ UPLOAD = "https://www.googleapis.com/upload/drive/v3/files"
 _token = None
 
 
-def token():
+def token(baru=False):
+    """Token dari Worker di-cache di sana maks 50 menit, jadi bisa kadaluarsa di tengah run panjang -> minta lagi kalau 401."""
     global _token
+    if baru:
+        _token = None
     if not _token:
         key = os.environ.get("EDITOR_KEY", "")
         if not key:
@@ -84,6 +87,8 @@ def token():
 
 def drive(method, path, **kw):
     r = requests.request(method, f"{API}/{path}", headers={"Authorization": f"Bearer {token()}"}, timeout=120, **kw)
+    if r.status_code == 401:
+        r = requests.request(method, f"{API}/{path}", headers={"Authorization": f"Bearer {token(baru=True)}"}, timeout=120, **kw)
     if not r.ok:
         raise RuntimeError(f"Drive {r.status_code}: {r.text[:200]}")
     return r
@@ -94,7 +99,7 @@ def children(folder_id):
     while True:
         params = {
             "q": f"'{folder_id}' in parents and trashed = false",
-            "fields": "nextPageToken,files(id,name,mimeType,size,parents)",
+            "fields": "nextPageToken,files(id,name,mimeType,size,parents,createdTime)",
             "pageSize": 200,
             "orderBy": "name",
         }
@@ -116,6 +121,7 @@ def folder(parent, name):
 
 
 def download(f, dest: Path):
+    token(baru=True)  # file gede bisa lama, mulai pakai token yang masih anget
     with requests.get(
         f"{API}/files/{f['id']}", params={"alt": "media"}, headers={"Authorization": f"Bearer {token()}"}, stream=True, timeout=600
     ) as r:
@@ -129,6 +135,7 @@ def download(f, dest: Path):
 def upload(path: Path, parent, mime):
     """Resumable upload biar video gede aman."""
     meta = {"name": path.name, "parents": [parent]}
+    token(baru=True)
     r = requests.post(
         UPLOAD,
         params={"uploadType": "resumable"},
@@ -369,11 +376,27 @@ def keterangan(nama: str) -> str:
     """Nama file -> keterangan buat caption. Nama bawaan HP (VID_20261204_101500) dianggap kosong."""
     k = Path(nama).stem if "." in nama[-6:] else nama
     k = re.sub(r"[_]+", " ", k).strip()
-    return "" if NAMA_HP.match(k) else k[:60]
+    if NAMA_HP.match(k):
+        return ""
+    # Nama acak dari app (fd1dd438..., 686C3773-4410-..., SnapInsta.to AQPm...) bukan keterangan.
+    if any(len(t) >= 16 and re.search(r"\d", t) for t in k.split()):
+        return ""
+    return k[:60]
 
 
-def tanggal_wib() -> str:
-    return (datetime.now(timezone.utc) + timedelta(hours=7)).strftime("%Y-%m-%d")
+# Video hasil download dari IG/TikTok orang lain: jangan diposting ulang tanpa izin, dilewatin.
+DOWNLOADER = re.compile(r"snapinsta|ssstik|snaptik|savefrom|igdownloader|fastdl|tikmate|musicaldown", re.I)
+
+
+def wib(iso: str | None) -> str:
+    t = datetime.fromisoformat(iso.replace("Z", "+00:00")) if iso else datetime.now(timezone.utc)
+    return (t + timedelta(hours=7)).strftime("%Y-%m-%d")
+
+
+def bikin_thumb(video: Path, dest: Path):
+    """1 frame dari tengah video, buat AI nulis caption (lihat isi video, bukan cuma nama file)."""
+    t = durasi(video) / 2
+    run(["ffmpeg", "-y", "-ss", f"{t:.2f}", "-i", str(video), "-frames:v", "1", "-vf", "scale=540:-2", "-q:v", "4", str(dest)])
 
 
 def proses_short(item, shorts_id, logo, musik_list, arsip_id):
@@ -386,7 +409,8 @@ def proses_short(item, shorts_id, logo, musik_list, arsip_id):
     else:
         video = [item]
     ket = keterangan(nama)
-    judul = f"Short {tanggal_wib()} - {ket or 'momen harian'}"
+    # Tanggal dari waktu upload + id file -> nama folder tetap sama kalau diulang (nggak dobel).
+    judul = f"Short {wib(item.get('createdTime'))} - {ket or 'momen ' + item['id'][-6:]}"
     print(f"- {judul}: {len(video)} klip", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         kerja = Path(tmp)
@@ -396,9 +420,15 @@ def proses_short(item, shorts_id, logo, musik_list, arsip_id):
         hasil = edit_video(klip, kerja, logo, musik, "", max_detik=SHORTS_MAX_DETIK, blur=True, vol_musik=0.08)
         jadi = kerja / "short.mp4"
         hasil.rename(jadi)
+        thumb = kerja / "thumb.jpg"
+        bikin_thumb(jadi, thumb)
         tujuan = folder(SIAP_ID, judul)
-        upload(jadi, tujuan, "video/mp4")
-        if ket:
+        sudah = {f["name"] for f in children(tujuan)}
+        if "short.mp4" not in sudah:  # run sebelumnya bisa keputus setelah upload
+            upload(jadi, tujuan, "video/mp4")
+        if "thumb.jpg" not in sudah:
+            upload(thumb, tujuan, "image/jpeg")
+        if ket and "keterangan.txt" not in sudah:
             ket_file = kerja / "keterangan.txt"
             ket_file.write_text(ket)
             upload(ket_file, tujuan, "text/plain")
@@ -407,10 +437,14 @@ def proses_short(item, shorts_id, logo, musik_list, arsip_id):
 
 
 def proses_shorts(shorts_id, logo, musik_list, selesai_id):
-    isi = [
-        f for f in children(shorts_id)
-        if (f["mimeType"].startswith("video/") or f["mimeType"] == FOLDER) and not f["name"].startswith(GAGAL)
-    ]
+    isi = []
+    for f in children(shorts_id):
+        if not (f["mimeType"].startswith("video/") or f["mimeType"] == FOLDER) or f["name"].startswith(GAGAL):
+            continue
+        if DOWNLOADER.search(f["name"]):
+            print(f"- Short {f['name']}: kayaknya download dari IG/TikTok orang, dilewatin (rename kalau ini video sendiri)")
+            continue
+        isi.append(f)
     if not isi:
         print("Nggak ada video Shorts baru.")
         return
@@ -421,6 +455,30 @@ def proses_shorts(shorts_id, logo, musik_list, selesai_id):
         except Exception as e:
             print(f"  ❌ Short {item['name']}: {e}", flush=True)
             rename(item["id"], GAGAL + item["name"])
+
+
+def lengkapi_thumb():
+    """Short yang udah diedit sebelum ada thumb.jpg: tambahin, biar caption-nya bisa ditulis dari isi video."""
+    n = 0
+    for f in children(SIAP_ID):
+        if f["mimeType"] != FOLDER or not f["name"].startswith("Short "):
+            continue
+        isi = children(f["id"])
+        if any(x["name"] == "thumb.jpg" for x in isi):
+            continue
+        vid = next((x for x in isi if x["mimeType"].startswith("video/")), None)
+        if not vid:
+            continue
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                v = download(vid, Path(tmp) / "v.mp4")
+                bikin_thumb(v, Path(tmp) / "thumb.jpg")
+                upload(Path(tmp) / "thumb.jpg", f["id"], "image/jpeg")
+            n += 1
+        except Exception as e:
+            print(f"  ❌ thumb {f['name']}: {e}", flush=True)
+    if n:
+        print(f"Thumbnail ditambahin ke {n} Short lama.")
 
 
 def main():
@@ -448,6 +506,7 @@ def main():
                 print(f"  ❌ {k['name']}: {e}", flush=True)
                 rename(k["id"], GAGAL + k["name"])
         proses_shorts(folder(BAHAN_ID, SHORTS), logo, musik_list, selesai_id)
+        lengkapi_thumb()
 
 
 if __name__ == "__main__":

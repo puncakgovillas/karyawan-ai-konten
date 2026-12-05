@@ -1,14 +1,24 @@
 // Ngecek folder Drive "04 Siap Posting": tiap subfolder = 1 konten (foto/video + caption opsional).
 // Subfolder baru -> bikin draft + kirim preview ke grup. Posting tetap nunggu ✅ dari Yunus.
 
-import { findOrCreateFolder, isFolder, listChildren, moveFile, readText, type DriveEnv, type DriveFile } from "./drive";
+import { downloadFile, findOrCreateFolder, isFolder, listChildren, moveFile, readText, type DriveEnv, type DriveFile } from "./drive";
 import type { Draft } from "./publisher";
 
 export const SIAP_POSTING_ID = "1aCr88qGCAHK3bjgvvtRw3upZl7pejmK8";
 export const FOLDER_TAYANG = "Sudah Tayang";
 export const FOLDER_BATAL = "Batal";
 
-const isMedia = (f: DriveFile) => f.mimeType.startsWith("image/") || f.mimeType.startsWith("video/");
+const THUMB = "thumb.jpg"; // frame dari editor buat AI nulis caption Short, bukan buat diposting
+const isMedia = (f: DriveFile) => f.name !== THUMB && (f.mimeType.startsWith("image/") || f.mimeType.startsWith("video/"));
+// Nama acak dari app (hex/uuid) yang kebawa ke keterangan Short lama -> anggap nggak ada keterangan.
+const ketAcak = (k: string) => k.split(/\s+/).some((t) => t.length >= 16 && /\d/.test(t));
+
+async function base64File(env: DriveEnv, f: DriveFile) {
+  const buf = new Uint8Array(await (await downloadFile(env, f.id)).arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
 const isCaption = (f: DriveFile) =>
   f.mimeType === "application/vnd.google-apps.document" || f.mimeType === "text/plain";
 
@@ -22,7 +32,7 @@ export const kunciShortHariIni = () => `shorts:hari:${hariWib()}`;
 
 type Deps = {
   chatId: number;
-  buatCaption: (topik: string, short?: boolean) => Promise<string>;
+  buatCaption: (topik: string, short?: boolean, gambarJpegB64?: string) => Promise<string>;
   saveDraft: (d: Draft) => Promise<void>;
   kirimPreview: (d: Draft, catatan: string) => Promise<void>;
 };
@@ -53,8 +63,11 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     let caption = capFile ? await readText(env, capFile) : "";
     if (!caption && short) {
       const ketFile = isi.find((f) => f.name === KETERANGAN);
-      const ket = ketFile ? await readText(env, ketFile) : "";
-      caption = await deps.buatCaption(ket || "momen harian tim PuncakGoVillas (nggak ada keterangan)", true);
+      let ket = ketFile ? await readText(env, ketFile) : "";
+      if (ketAcak(ket)) ket = "";
+      const thumb = isi.find((f) => f.name === THUMB);
+      const gambar = thumb ? await base64File(env, thumb).catch(() => undefined) : undefined;
+      caption = await deps.buatCaption(ket || "(nggak ada keterangan, lihat gambarnya)", true, gambar);
     }
     if (!caption) caption = await deps.buatCaption(folder.name);
 
