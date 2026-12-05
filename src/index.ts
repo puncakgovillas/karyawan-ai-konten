@@ -18,7 +18,8 @@ export interface Env {
   META_TOKEN?: string; // token pengguna sistem Meta (IG + FB), diisi user di Cloudflare
   THREADS_TOKEN?: string; // token Threads, diisi user di Cloudflare
   META_ADS_TOKEN?: string; // token iklan terpisah (ads_read/ads_management), diisi user di Cloudflare
-  META_AD_ACCOUNT?: string; // opsional: act_xxx kalau mau batasi ke satu akun iklan
+  META_AD_ACCOUNT?: string; // opsional (secret): menimpa AKUN_IKLAN
+  AKUN_IKLAN?: string; // [vars]: akun iklan yang dibaca karyawan Iklan
   IKLAN_CHAT?: string; // opsional: chat tujuan laporan iklan. Kosong = grup pertama di TG_ALLOWED_CHATS
   GOOGLE_CLIENT_ID?: string; // OAuth client Google (akses Drive atas nama Yunus)
   GOOGLE_CLIENT_SECRET?: string;
