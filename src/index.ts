@@ -116,6 +116,22 @@ function parseCommand(text: string, me: string): { cmd: string; arg: string } | 
   return { cmd: m[1].toLowerCase(), arg: m[3].trim() };
 }
 
+// Caption Short dari 1 frame video + keterangan karyawan. Tanpa web search & tanpa ingatan chat biar cepet & nggak nyampur.
+async function captionShort(env: Env, ket: string, gambarJpegB64?: string): Promise<string> {
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
+  const teks =
+    `Tulis SATU caption YouTube Shorts buat video momen harian asli tim PuncakGoVillas (behind the scenes sewa villa di Puncak). ` +
+    `Keterangan dari karyawan: "${ket}". ${gambarJpegB64 ? "Gambar = 1 frame dari videonya, pakai buat nebak suasananya. " : ""}` +
+    `Baris pertama = judul pendek (maks 60 karakter) yang bikin penasaran, lalu 1-2 kalimat santai, CTA WA 088 9393 9090, 3-6 hashtag. ` +
+    `Jangan ngarang nama villa, nama orang, harga, atau kejadian yang nggak keliatan/nggak disebut. Balas caption-nya saja tanpa pengantar.`;
+  const content: Anthropic.ContentBlockParam[] = [{ type: "text", text: teks }];
+  if (gambarJpegB64) content.unshift({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: gambarJpegB64 } });
+  const res = await client.messages.create({ model: MODEL, max_tokens: 1000, system: SYSTEM, messages: [{ role: "user", content }] });
+  const out = res.content.filter((b: any) => b.type === "text").map((b: any) => b.text).join("").trim();
+  if (!out) throw new Error("caption Short kosong");
+  return out;
+}
+
 async function askClaude(env: Env, chatId: number, prompt: string): Promise<string> {
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
   const histKey = `hist:${chatId}`;
@@ -335,15 +351,13 @@ async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
   if (!chatId || !(await driveSiap(env))) return 0;
   return cekSiapPosting(env, {
     chatId,
-    buatCaption: (topik, short) =>
-      askClaude(
+    buatCaption: (topik, short, gambar) =>
+      short
+        ? captionShort(env, topik, gambar)
+        : askClaude(
         env,
         chatId,
-        short
-          ? `Tulis SATU caption YouTube Shorts buat video momen harian asli tim PuncakGoVillas (behind the scenes sewa villa di Puncak), keterangan dari karyawan: "${topik}". ` +
-            `Baris pertama = judul pendek (maks 60 karakter) yang bikin penasaran, lalu 1-2 kalimat santai, CTA WA, 3-6 hashtag. ` +
-            `Jangan ngarang nama villa, harga, atau kejadian yang nggak disebut di keterangan. Balas caption-nya saja tanpa pengantar.`
-          : `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
+        `Tulis SATU caption siap posting IG, FB, Threads, TikTok & YouTube Shorts (baris pertama = judul pendek yang bikin penasaran, hook kuat, isi singkat, CTA WA, 5-10 hashtag) untuk konten: ${topik}. Balas caption-nya saja tanpa pengantar.`,
       ),
     saveDraft: (d) => saveDraft(env, d),
     kirimPreview: (d, catatan) => kirimPreview(env, d, undefined, catatan),
