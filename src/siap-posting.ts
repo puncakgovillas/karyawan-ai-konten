@@ -23,15 +23,30 @@ const isCaption = (f: DriveFile) =>
   f.mimeType === "application/vnd.google-apps.document" || f.mimeType === "text/plain";
 
 // Folder "Short <YYYY-MM-DD> - <keterangan>" = video momen harian karyawan (dari 03 Bahan Mentah/Shorts Harian).
-// Biar Shorts tayang rutin tiap hari (bukan numpuk sehari), preview-nya maks 1 per hari; sisanya antri besok.
+// Biar Shorts tayang rutin tiap hari (bukan numpuk sehari), preview-nya dijatah per hari (SHORTS_PER_HARI); sisanya antri.
 export const PREFIX_SHORT = "Short ";
 export const isShort = (nama: string) => nama.startsWith(PREFIX_SHORT);
 const KETERANGAN = "keterangan.txt";
 export const hariWib = (t = Date.now()) => new Date(t + 7 * 3600_000).toISOString().slice(0, 10);
-export const kunciShortHariIni = () => `shorts:hari:${hariWib()}`;
+export const kunciShortHariIni = () => `shorts:hari:${hariWib()}`; // isinya jumlah Short yang udah dipreview hari ini
+
+// Jatah Short per hari (var SHORTS_PER_HARI, default 5), disebar rata 08.00-20.00 WIB biar nggak numpuk sekaligus.
+// YouTube API cuma kuat ~6 upload/hari (kuota 10.000 unit), jadi jangan lebih dari itu.
+export function jatahShortSekarang(perHari: number, t = Date.now()) {
+  const jam = new Date(t + 7 * 3600_000).getUTCHours() + new Date(t).getUTCMinutes() / 60;
+  if (perHari <= 1) return jam >= 8 ? 1 : 0;
+  const jarak = 12 / (perHari - 1);
+  let n = 0;
+  for (let i = 0; i < perHari; i++) if (jam >= 8 + i * jarak) n++;
+  return n;
+}
+export async function shortHariIni(env: DriveEnv) {
+  return Number((await env.KONTEN_KV.get(kunciShortHariIni())) ?? 0) || 0;
+}
 
 type Deps = {
   chatId: number;
+  shortsPerHari: number;
   buatCaption: (topik: string, short?: boolean, gambarJpegB64?: string) => Promise<string>;
   saveDraft: (d: Draft) => Promise<void>;
   kirimPreview: (d: Draft, catatan: string) => Promise<void>;
@@ -48,7 +63,7 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     const seenKey = `drive:seen:${folder.id}`;
     if (await env.KONTEN_KV.get(seenKey)) continue;
     const short = isShort(folder.name);
-    if (short && (await env.KONTEN_KV.get(kunciShortHariIni()))) continue; // jatah Short hari ini udah, lanjut besok
+    if (short && (await shortHariIni(env)) >= jatahShortSekarang(deps.shortsPerHari)) continue; // jatah slot ini udah, lanjut nanti
 
     const isi = await listChildren(env, folder.id);
     const media = isi.filter(isMedia);
@@ -86,7 +101,7 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     };
     await deps.saveDraft(d);
     await env.KONTEN_KV.put(seenKey, d.id, { expirationTtl: 60 * 60 * 24 * 90 });
-    if (short) await env.KONTEN_KV.put(kunciShortHariIni(), d.id, { expirationTtl: 60 * 60 * 48 });
+    if (short) await env.KONTEN_KV.put(kunciShortHariIni(), String((await shortHariIni(env)) + 1), { expirationTtl: 60 * 60 * 48 });
 
     const dipakai = carousel ? foto.length : 1;
     const lain = media.length - dipakai;
