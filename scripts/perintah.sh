@@ -23,4 +23,4 @@ for i in $(seq 1 75); do
   sleep 4
 done
 JOB=$(gh api repos/$REPO/actions/runs/$RUN/jobs --jq '.jobs[0].id')
-gh api repos/$REPO/actions/jobs/$JOB/logs | grep -o 'HASIL>>.*' | head -1 | sed 's/^HASIL>>//' | python3 -c 'import sys,json; s=sys.stdin.read().strip(); print(json.dumps(json.loads(s), ensure_ascii=False, indent=1) if s else "{\"ok\":false,\"error\":\"nggak ada hasil di log\"}")'
+gh api repos/$REPO/actions/jobs/$JOB/logs | grep -o 'HASIL>>{.*' | head -1 | sed 's/^HASIL>>//' | python3 -c 'import sys,json; s=sys.stdin.read().strip(); print(json.dumps(json.loads(s), ensure_ascii=False, indent=1) if s else "{\"ok\":false,\"error\":\"nggak ada hasil di log\"}")'
