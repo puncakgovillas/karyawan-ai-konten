@@ -14,6 +14,8 @@ id = "cc18ee4547aa44b69aeb7159ef1eb813"
 #   META_TOKEN, THREADS_TOKEN, META_ADS_TOKEN (token iklan, izin ads_read), META_AD_ACCOUNT (opsional),
 #   GOOGLE_CLIENT_SECRET, EDITOR_KEY,
 #   TIKTOK_CLIENT_SECRET (app developers.tiktok.com; client key ada di [vars]),
+#   Admin CS WhatsApp (API resmi, lihat README): WA_TOKEN, WA_VERIFY_TOKEN, WA_APP_SECRET (kalau Meta langsung),
+#     WA_PHONE_ID (Meta), WA_PROVIDER=360dialog (kalau lewat 360dialog), WA_NOMOR_UJI, opsional WA_MODEL, WA_JEDA_JAM
 #   opsional: TIKTOK_MODE (draft|langsung), TIKTOK_FOTO=1, YOUTUBE_PRIVACY (public|unlisted|private)
 
 # Bukan rahasia: Client ID OAuth Google (project Cloud "pgv-bot", client "PGV Konten Worker").

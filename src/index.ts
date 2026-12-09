@@ -7,9 +7,10 @@ import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, k
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
 import { akunMeta, akunThreads, getDraft, labelTujuan, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 import { akunYouTube } from "./youtube";
+import { lanjutBot, setWaMode, waMode, waProses, waTerima, waVerifikasi, type WaEnv, type WaJob } from "./wa-cs";
 import { akunTikTok, simpanLoginTikTok, tiktokLoginUrl, tiktokMode, tiktokSiap } from "./tiktok";
 
-export interface Env {
+export interface Env extends WaEnv {
   TG_BOT_TOKEN: string;
   TG_WEBHOOK_SECRET: string;
   TG_ALLOWED_CHATS: string; // chat id pribadi & grup, dipisah koma
@@ -35,7 +36,7 @@ export interface Env {
 }
 
 const MODEL = "claude-opus-5-5";
-const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset", "aksesshorts", "shorts"];
+const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset", "aksesshorts", "shorts", "wabot"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 // Pengingat Shorts numpang di cron Drive (*/30) jam 08:00 UTC = 15:00 WIB, biar nggak nambah cron trigger
 // (jatah cron trigger akun Cloudflare gratis terbatas, nambah cron bikin deploy gagal).
@@ -70,7 +71,7 @@ type TgMessage = {
 };
 type TgCallback = { id: string; from: TgUser; data?: string; message?: TgMessage };
 type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback };
-type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" | "riset" };
+type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" | "riset" | "wa"; wa?: WaJob };
 
 const ids = (s?: string) =>
   new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -189,6 +190,7 @@ Di grup, mention aku atau reply pesanku buat negur/revisi.
 /aksesshorts <email> : kasih karyawan akses upload ke folder Drive "Shorts Harian"
 /akun : cek akun IG, FB, Threads, YouTube & TikTok yang kesambung
 /iklan [hari ini|kemarin|7 hari|30 hari] : laporan iklan Meta + saran (cuma baca, nggak ngubah apa-apa)
+/wabot [mati|uji|aktif] : saklar Admin CS WhatsApp (bales chat calon tamu)
 /iklan akun : cek akun iklan yang kesambung
 /id : lihat chat ID`;
 
@@ -445,6 +447,7 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     }
     if (cmd.cmd === "shorts" || cmd.cmd === "aksesshorts") return handleShorts(env, msg, cmd.cmd, cmd.arg);
     if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
+    if (cmd.cmd === "wabot") return handleWaBot(env, msg, cmd.arg);
     if (cmd.cmd === "riset") {
       await send(env, msg.chat.id, "🔎 Oke, lagi riset tren. Biasanya 1-3 menit.", msg.message_id);
       await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
@@ -473,6 +476,26 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
 }
 
 // Shorts harian: karyawan upload video mentah ke Drive "03 Bahan Mentah/Shorts Harian".
+// /wabot [status|mati|uji|aktif|lanjut <nomor>]: saklar Admin CS WhatsApp.
+async function handleWaBot(env: Env, msg: TgMessage, arg: string) {
+  const [a, b] = arg.toLowerCase().split(/\s+/);
+  if (a === "mati" || a === "uji" || a === "aktif") {
+    if (a !== "mati" && !env.WA_TOKEN) return send(env, msg.chat.id, "❌ WA_TOKEN belum diisi, nomor WA belum disambung.", msg.message_id);
+    await setWaMode(env, a);
+    return send(env, msg.chat.id, `✅ Admin CS WA sekarang: ${a.toUpperCase()}${a === "uji" ? ` (cuma bales nomor: ${env.WA_NOMOR_UJI || "belum diisi WA_NOMOR_UJI"})` : ""}`, msg.message_id);
+  }
+  if (a === "lanjut" && b) {
+    await lanjutBot(env, b);
+    return send(env, msg.chat.id, `✅ Bot bales lagi chat +${b.replace(/\D/g, "")}`, msg.message_id);
+  }
+  return send(
+    env,
+    msg.chat.id,
+    `Admin CS WA: ${(await waMode(env)).toUpperCase()}\nNomor tersambung: ${env.WA_TOKEN ? "ya" : "belum"}\n\n/wabot mati = bot diam semua\n/wabot uji = cuma bales nomor uji\n/wabot aktif = bales semua tamu\n/wabot lanjut 628xxx = bot bales lagi chat yang tadi dioper ke admin`,
+    msg.message_id,
+  );
+}
+
 async function handleShorts(env: Env, msg: TgMessage, cmd: string, arg: string) {
   if (!(await driveSiap(env))) return send(env, msg.chat.id, "Drive belum disambungin. Ketik /sambungdrive dulu.", msg.message_id);
   try {
@@ -588,6 +611,19 @@ export default {
       if (!text) return Response.json({ error: "laporan kosong" }, { status: 400 });
       await send(env, chat, text);
       return Response.json({ ok: true });
+    }
+
+    // Admin CS WhatsApp (API resmi). Webhook dipasang di Meta / 360dialog ke https://konten.puncakgovillas.com/wa
+    if (url.pathname === "/wa") {
+      if (req.method === "GET") return waVerifikasi(url, env);
+      if (req.method === "POST")
+        return waTerima(
+          req,
+          url,
+          env,
+          (wa) => env.KONTEN_FLOW.create({ id: `wa-${wa.id}`.slice(0, 64), params: { job: "wa", wa, origin: url.origin } }),
+          (t) => (grupId(env) ? send(env, grupId(env), t) : Promise.resolve()),
+        );
     }
 
     if (req.method === "GET" && url.pathname === "/tg/setup") {
@@ -708,6 +744,16 @@ export default {
 
 export class KontenFlow extends WorkflowEntrypoint<Env, FlowParams> {
   async run(event: WorkflowEvent<FlowParams>, step: WorkflowStep) {
+    const wa = event.payload.wa;
+    if (event.payload.job === "wa" && wa) {
+      // Tunggu bentar: tamu sering kirim beberapa bubble beruntun, dijawab sekali aja.
+      await step.sleep("tunggu-bubble", "8 seconds");
+      await step.do("bales-wa", { retries: { limit: 0, delay: 1000 }, timeout: "5 minutes" }, async () => {
+        await waProses(this.env, wa, (t) => (grupId(this.env) ? send(this.env, grupId(this.env), t) : Promise.resolve()));
+        return "ok";
+      });
+      return;
+    }
     await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "15 minutes" }, async () => {
       if (event.payload.job === "riset") {
         await jalanRiset(this.env, grupId(this.env));
