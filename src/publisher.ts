@@ -37,6 +37,9 @@ export type Draft = {
   mime?: string;
   driveFolderId?: string; // subfolder di 04 Siap Posting
   short?: boolean; // Shorts harian dari video karyawan: tujuannya cuma SHORTS_TUJUAN (default YouTube)
+  bahan?: string; // bahan buat nulis caption (keterangan karyawan / nama folder), dipakai Claude di project chat
+  thumbId?: string; // file thumb.jpg di Drive (1 frame video Short)
+  dibuat?: number; // waktu draft dibikin (ms)
 };
 
 export const draftKey = (id: string) => `post:${id}`;

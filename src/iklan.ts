@@ -11,6 +11,7 @@ export interface IklanEnv {
   META_AD_ACCOUNT?: string; // opsional (secret), menimpa AKUN_IKLAN kalau diisi.
   AKUN_IKLAN?: string; // [vars] wrangler.toml: akun iklan yang dibaca, mis. act_458633309955132. Kosong = semua akun di token.
   ANTHROPIC_API_KEY: string;
+  PAKAI_API?: string; // "1" = saran pakai Claude API; selain itu saran ditulis Claude di project chat
 }
 
 export type Periode = "today" | "yesterday" | "last_7d" | "last_30d";
@@ -183,6 +184,7 @@ export async function saranAI(env: IklanEnv, p: Periode, data: unknown): Promise
 /** Laporan lengkap: angka + saran. Kalau AI error, angka tetap terkirim. */
 export async function laporan(env: IklanEnv, p: Periode): Promise<string> {
   const { teks, data } = await ringkasan(env, p);
+  if (env.PAKAI_API !== "1") return `${teks}\n\n💡 Mau saran? Minta Claude di project chat ("cek iklan ${LABEL[p]}").`;
   let saran = "";
   try {
     saran = await saranAI(env, p, data);
