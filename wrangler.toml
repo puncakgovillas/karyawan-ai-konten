@@ -19,6 +19,9 @@ id = "cc18ee4547aa44b69aeb7159ef1eb813"
 # Bukan rahasia: Client ID OAuth Google (project Cloud "pgv-bot", client "PGV Konten Worker").
 # GOOGLE_CLIENT_SECRET tetap secret.
 [vars]
+# "1" = kerjaan AI (caption, /ide, /tulis, riset harian, saran iklan) pakai credit Claude API di Worker.
+# "0" (sejak 9 Des 2026) = AI dikerjain Claude di project chat (langganan Max); Worker cuma aksi tanpa AI.
+PAKAI_API = "0"
 # Bukan rahasia: Client key app TikTok "PGV Konten" (Sandbox "PGV Bot"). TIKTOK_CLIENT_SECRET tetap secret.
 TIKTOK_CLIENT_KEY = "sbawljsgfxfu9khf8a"
 # Platform buat Shorts harian (video momen karyawan dari Drive "03 Bahan Mentah/Shorts Harian"), dipisah koma.

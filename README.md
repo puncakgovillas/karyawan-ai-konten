@@ -135,3 +135,22 @@ Buat video momen harian (orang survei villa, tamu dateng ke kantor, dll) yang ta
 4. Bot kirim preview + caption (ditulis AI dari keterangan) ke grup, **maks 1 Short per hari** biar rutin; sisanya antri besok. Tayang setelah ✅.
 5. Tujuan Shorts diatur di var `SHORTS_TUJUAN` (default `YouTube`; bisa `YouTube,TikTok,Instagram,Facebook`).
 6. Jam 15.00 WIB bot ngingetin grup kalau hari itu belum ada video. `/shorts` buat cek antrian.
+
+## Merintah dari project chat Claude (sejak 9 Des 2026)
+
+Kerjaan AI (caption, ide, naskah, riset, saran iklan) sekarang dikerjain Claude di project chat "Karyawan Ai"
+pakai langganan, bukan credit API (`PAKAI_API = "0"` di `wrangler.toml`; isi `"1"` buat balik ke API).
+Worker tinggal ngerjain aksi tanpa AI. Claude manggil aksinya lewat GitHub Actions `perintah.yml`:
+
+```
+scripts/perintah.sh antrian                      # draft yang nunggu approve + antrian Shorts
+scripts/perintah.sh cekdrive                     # cek Drive 04 Siap Posting sekarang
+scripts/perintah.sh caption '{"id":"ab12cd34","caption":"..."}'
+scripts/perintah.sh posting '{"id":"ab12cd34"}'  # CUMA setelah Yunus oke di chat
+scripts/perintah.sh status  '{"id":"ab12cd34"}'
+scripts/perintah.sh batal   '{"id":"ab12cd34"}'
+scripts/perintah.sh shorts | akun | iklan '{"periode":"last_7d"}' | kirimgrup '{"text":"..."}'
+```
+
+Draft dari Drive yang nggak punya file caption dibikin dengan caption kosong; Claude yang nulis (bahan: field `bahan`
+& `thumb`). Tombol ✅ di Telegram masih jalan, tapi nolak draft yang caption-nya kosong.

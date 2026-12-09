@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
-import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
+import { akunIklan, laporan, LABEL, parsePeriode, ringkasan } from "./iklan";
 import { bagiFolder, driveSiap, driveToken, findOrCreateFolder, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
 import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, kunciShortHariIni } from "./siap-posting";
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
@@ -30,11 +30,17 @@ export interface Env {
   TIKTOK_MODE?: string; // "draft" (default, masuk inbox TikTok) | "langsung"
   TIKTOK_FOTO?: string; // "1" kalau domain udah diverifikasi di TikTok (buat posting foto)
   SHORTS_TUJUAN?: string; // platform Shorts harian (default YouTube), lihat wrangler.toml
+  PAKAI_API?: string; // [vars] "1" = kerjaan AI pakai credit Claude API di Worker; selain itu dikerjain Claude di project chat
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
 
 const MODEL = "claude-opus-5-5";
+// Sejak 9 Des 2026 kerjaan AI (caption, ide, naskah, riset, saran iklan) dikerjain Claude di project chat
+// (langganan Max), bukan credit API. Worker tinggal ngerjain aksi tanpa AI. Balikin ke API: PAKAI_API = "1".
+const pakaiApi = (env: Env) => env.PAKAI_API === "1";
+const PINDAH =
+  "Perintah ini sekarang lewat Claude di project chat \"Karyawan Ai\" ya (bukan Telegram lagi). Ketik aja di sana, misal: \"bikinin ide konten villa kolam renang\" atau \"cek antrian posting\".";
 const COMMANDS = ["ide", "tulis", "konten", "start", "id", "bantuan", "posting", "caption", "akunmeta", "cekdrive", "sambungdrive", "sambungyoutube", "sambungtiktok", "akun", "iklan", "riset", "aksesshorts", "shorts"];
 const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 // Pengingat Shorts numpang di cron Drive (*/30) jam 08:00 UTC = 15:00 WIB, biar nggak nambah cron trigger
@@ -70,7 +76,7 @@ type TgMessage = {
 };
 type TgCallback = { id: string; from: TgUser; data?: string; message?: TgMessage };
 type TgUpdate = { update_id: number; message?: TgMessage; callback_query?: TgCallback };
-type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" | "riset" };
+type FlowParams = { u?: TgUpdate; origin: string; job?: "drive" | "riset" | "posting"; draftId?: string };
 
 const ids = (s?: string) =>
   new Set((s ?? "").split(",").map((x) => x.trim()).filter(Boolean));
@@ -205,7 +211,10 @@ async function kirimPreview(env: Env, d: Draft, replyTo?: number, catatan = "") 
   const ke = await labelTujuan(env, d);
   const r = await tg(env, "sendMessage", {
     chat_id: d.chatId,
-    text: `📝 Draft posting ${ke}\n${catatan ? catatan + "\n" : ""}\n${d.caption}\n\n(Reply pesan ini pakai /caption <teks> buat ganti caption)`.slice(0, 4096),
+    text: (d.caption
+      ? `📝 Draft posting ${ke} (#${d.id})\n${catatan ? catatan + "\n" : ""}\n${d.caption}\n\n(Approve & ganti caption sekarang lewat Claude di project chat)`
+      : `📝 Draft posting ${ke} (#${d.id})\n${catatan ? catatan + "\n" : ""}\n✍️ Caption belum ada. Bilang ke Claude di project chat: "tulisin caption draft ${d.id}".`
+    ).slice(0, 4096),
     reply_parameters: replyTo ? { message_id: replyTo, allow_sending_without_reply: true } : undefined,
     reply_markup: {
       inline_keyboard: [[
@@ -229,6 +238,7 @@ async function handlePosting(env: Env, msg: TgMessage, arg: string) {
 
   let caption = arg;
   const auto = caption.match(/^buatin:?\s*([\s\S]*)$/i);
+  if (auto && !pakaiApi(env)) return send(env, msg.chat.id, PINDAH, msg.message_id);
   if (auto) {
     await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
     caption = await askClaude(
@@ -272,6 +282,8 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   const d = await getDraft(env, m[2]);
   if (!d || d.status !== "menunggu")
     return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: d ? `Draft ini udah ${d.status}.` : "Draft nggak ketemu." });
+  if (m[1] === "ok" && !d.caption.trim())
+    return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Caption belum ada. Minta Claude di project chat nulisin dulu.", show_alert: true });
 
   d.status = m[1] === "ok" ? "proses" : "batal";
   await saveDraft(env, d);
@@ -283,6 +295,11 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   }
 
   await send(env, d.chatId, `⏳ Lagi posting ke ${await labelTujuan(env, d)}. Video bisa makan beberapa menit.`, q.message?.message_id);
+  await jalankanPosting(env, d, origin, q.message?.message_id);
+}
+
+/** Posting draft yang udah di-approve (status "proses"), simpan hasil, arsipin folder Drive, lapor ke grup. */
+async function jalankanPosting(env: Env, d: Draft, origin: string, replyTo?: number) {
   try {
     d.hasil = await publish(env, d, origin);
     d.status = d.hasil.includes("✅") ? "tayang" : "gagal";
@@ -293,7 +310,7 @@ async function handleCallback(env: Env, q: TgCallback, origin: string) {
   await saveDraft(env, d);
   if (d.status === "tayang" && d.src === "drive" && d.driveFolderId)
     await arsipkan(env, d.driveFolderId, FOLDER_TAYANG).catch(console.error);
-  await send(env, d.chatId, `Hasil posting:\n${d.hasil}`, q.message?.message_id);
+  await send(env, d.chatId, `Hasil posting #${d.id}:\n${d.hasil}`, replyTo);
 }
 
 // Tombol ✍️ Tulis #n di pesan riset: jadiin ide itu paket konten.
@@ -305,6 +322,7 @@ async function handleTulisIde(env: Env, q: TgCallback) {
   const users = ids(env.TG_ALLOWED_USERS);
   if (users.size && !users.has(String(q.from.id)))
     return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Kamu belum boleh merintah aku.", show_alert: true });
+  if (!pakaiApi(env)) return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: PINDAH, show_alert: true });
   const r = await getRiset(env, m[1]);
   const ide = r?.ide[Number(m[2])];
   if (!ide) return tg(env, "answerCallbackQuery", { callback_query_id: q.id, text: "Riset ini udah kadaluarsa (30 hari). Pakai /tulis aja.", show_alert: true });
@@ -351,8 +369,11 @@ async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
   if (!chatId || !(await driveSiap(env))) return 0;
   return cekSiapPosting(env, {
     chatId,
-    buatCaption: (topik, short, gambar) =>
-      short
+    pakaiGambar: pakaiApi(env),
+    buatCaption: async (topik, short, gambar) =>
+      !pakaiApi(env)
+        ? "" // caption ditulis Claude di project chat
+        : short
         ? captionShort(env, topik, gambar)
         : askClaude(
         env,
@@ -446,6 +467,7 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     if (cmd.cmd === "shorts" || cmd.cmd === "aksesshorts") return handleShorts(env, msg, cmd.cmd, cmd.arg);
     if (cmd.cmd === "iklan") return handleIklan(env, msg, cmd.arg);
     if (cmd.cmd === "riset") {
+      if (!pakaiApi(env)) return send(env, msg.chat.id, PINDAH, msg.message_id);
       await send(env, msg.chat.id, "🔎 Oke, lagi riset tren. Biasanya 1-3 menit.", msg.message_id);
       await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
       return jalanRiset(env, msg.chat.id, cmd.arg || undefined, msg.message_id);
@@ -461,6 +483,7 @@ async function handle(env: Env, u: TgUpdate, origin: string) {
     }
   }
   if (!prompt) return;
+  if (!pakaiApi(env)) return send(env, msg.chat.id, PINDAH, msg.message_id);
 
   await tg(env, "sendChatAction", { chat_id: msg.chat.id, action: "typing" });
   try {
@@ -551,6 +574,162 @@ async function laporanIklanTerjadwal(env: Env, senin: boolean) {
   }
 }
 
+// ===== Perintah dari Claude di project chat =====
+// Dipanggil lewat GitHub Actions "perintah.yml" (workflow_dispatch) -> POST /api/perintah.
+// Posting tetap cuma jalan kalau Yunus udah bilang oke di chat; Claude yang manggil aksi "posting".
+const AKSI = {
+  antrian: "draft posting yang nunggu approve + antrian Shorts",
+  cekdrive: "cek folder Drive 04 Siap Posting sekarang (bikin draft baru, caption kosong kalau nggak ada file caption)",
+  draft: "{id} detail 1 draft",
+  caption: "{id, caption} ganti caption draft",
+  posting: "{id, caption?} POSTING draft (cuma setelah Yunus oke di chat)",
+  batal: "{id} batalin draft (folder Drive pindah ke Batal)",
+  shorts: "status Shorts harian + link folder upload",
+  aksesshorts: "{email} kasih karyawan akses upload folder Shorts Harian",
+  akun: "cek akun IG/FB/Threads/YouTube/TikTok",
+  iklan: "{periode: today|yesterday|last_7d|last_30d} angka iklan Meta (mentah, saran ditulis Claude)",
+  iklanakun: "akun iklan yang kesambung",
+  kirimgrup: "{text} kirim pesan ke grup Telegram Kantor PGV",
+};
+
+const pesanError = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+async function ringkasDraft(env: Env, d: Draft) {
+  return {
+    id: d.id,
+    status: d.status,
+    jenis: d.short ? `short (${d.kind})` : d.kind,
+    tujuan: await labelTujuan(env, d).catch(() => "?"),
+    caption: d.caption,
+    bahan: d.bahan,
+    folder: d.driveFolderId ? `https://drive.google.com/drive/folders/${d.driveFolderId}` : undefined,
+    file: d.src === "drive" ? `https://drive.google.com/file/d/${d.fileId}/view` : undefined,
+    thumb: d.thumbId ? `https://drive.google.com/file/d/${d.thumbId}/view` : undefined,
+    dibuat: d.dibuat ? new Date(d.dibuat).toISOString() : undefined,
+    hasil: d.hasil,
+  };
+}
+
+async function semuaDraft(env: Env): Promise<Draft[]> {
+  const out: Draft[] = [];
+  let cursor: string | undefined;
+  do {
+    const l = await env.KONTEN_KV.list({ prefix: "post:", cursor });
+    for (const k of l.keys) {
+      const v = await env.KONTEN_KV.get(k.name);
+      if (v) out.push(JSON.parse(v) as Draft);
+    }
+    cursor = l.list_complete ? undefined : l.cursor;
+  } while (cursor);
+  return out;
+}
+
+async function ambilDraft(env: Env, id: unknown) {
+  const d = typeof id === "string" && id ? await getDraft(env, id.replace(/^#/, "")) : null;
+  if (!d) throw new Error(`draft "${id}" nggak ketemu`);
+  return d;
+}
+
+async function perintah(env: Env, b: Record<string, unknown>, origin: string): Promise<unknown> {
+  const aksi = String(b.aksi ?? "bantuan");
+  switch (aksi) {
+    case "antrian":
+    case "cekdrive": {
+      const baru = aksi === "cekdrive" && (await driveSiap(env)) ? await jalanCekDrive(env) : 0;
+      const semua = await semuaDraft(env);
+      const nunggu = semua.filter((d) => d.status === "menunggu" || d.status === "proses").sort((a, z) => (a.dibuat ?? 0) - (z.dibuat ?? 0));
+      const shorts = (await driveSiap(env)) ? await antrianShorts(env, BAHAN_MENTAH_ID).catch((e) => ({ error: pesanError(e) })) : "Drive belum nyambung";
+      return {
+        ok: true,
+        ...(aksi === "cekdrive" ? { draft_baru: baru } : {}),
+        menunggu: await Promise.all(nunggu.map((d) => ringkasDraft(env, d))),
+        shorts,
+        short_hari_ini: Boolean(await env.KONTEN_KV.get(kunciShortHariIni())),
+      };
+    }
+    case "draft":
+    case "status":
+      return { ok: true, draft: await ringkasDraft(env, await ambilDraft(env, b.id)) };
+    case "caption": {
+      const d = await ambilDraft(env, b.id);
+      if (d.status !== "menunggu") throw new Error(`draft ini udah ${d.status}`);
+      const c = String(b.caption ?? "").trim();
+      if (!c) throw new Error("caption kosong");
+      d.caption = c.slice(0, 2200);
+      await saveDraft(env, d);
+      return { ok: true, draft: await ringkasDraft(env, d) };
+    }
+    case "posting": {
+      const d = await ambilDraft(env, b.id);
+      if (d.status !== "menunggu") throw new Error(`draft ini udah ${d.status}`);
+      if (typeof b.caption === "string" && b.caption.trim()) d.caption = b.caption.trim().slice(0, 2200);
+      if (!d.caption.trim()) throw new Error("caption masih kosong, isi dulu");
+      d.status = "proses";
+      await saveDraft(env, d);
+      await env.KONTEN_FLOW.create({ id: `posting-${d.id}-${Date.now()}`, params: { job: "posting", draftId: d.id, origin } });
+      return { ok: true, pesan: `Lagi posting ke ${await labelTujuan(env, d)}. Cek hasilnya pakai aksi "status" 1-5 menit lagi.` };
+    }
+    case "batal": {
+      const d = await ambilDraft(env, b.id);
+      if (d.status !== "menunggu") throw new Error(`draft ini udah ${d.status}`);
+      d.status = "batal";
+      await saveDraft(env, d);
+      if (d.src === "drive" && d.driveFolderId) await arsipkan(env, d.driveFolderId, FOLDER_BATAL).catch(console.error);
+      return { ok: true, pesan: "Draft dibatalin." };
+    }
+    case "shorts":
+    case "aksesshorts": {
+      if (!(await driveSiap(env))) throw new Error("Drive belum disambungin (/sambungdrive di Telegram)");
+      const folderId = await findOrCreateFolder(env, BAHAN_MENTAH_ID, SHORTS_HARIAN);
+      const link = `https://drive.google.com/drive/folders/${folderId}`;
+      if (aksi === "aksesshorts") {
+        const email = String(b.email ?? "").trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("email nggak valid");
+        await bagiFolder(env, folderId, email);
+        return { ok: true, pesan: `${email} sekarang bisa upload ke folder Shorts Harian`, link };
+      }
+      return { ok: true, antrian: await antrianShorts(env, BAHAN_MENTAH_ID), short_hari_ini: Boolean(await env.KONTEN_KV.get(kunciShortHariIni())), link };
+    }
+    case "akun": {
+      const cek = async (siap: boolean, fn: () => Promise<string>) => {
+        if (!siap) return "belum disambungin";
+        try {
+          return `✅ ${await fn()}`;
+        } catch (e) {
+          return `❌ ${pesanError(e)}`;
+        }
+      };
+      return {
+        ok: true,
+        meta: await cek(true, async () => {
+          const a = await akunMeta(env);
+          return `FB ${a.pageName}, IG ${a.igUser ? "@" + a.igUser : "belum kesambung"}`;
+        }),
+        threads: await cek(!!env.THREADS_TOKEN, async () => "@" + (await akunThreads(env))),
+        youtube: await cek(await youtubeSiap(env), () => akunYouTube(env)),
+        tiktok: await cek(await tiktokSiap(env), () => akunTikTok(env)),
+        drive: (await driveSiap(env)) ? "✅" : "belum disambungin",
+      };
+    }
+    case "iklan": {
+      const p = String(b.periode ?? "yesterday");
+      const periode = (["today", "yesterday", "last_7d", "last_30d"].includes(p) ? p : parsePeriode(p)) as Parameters<typeof ringkasan>[1];
+      return { ok: true, periode, ...(await ringkasan(env, periode)) };
+    }
+    case "iklanakun":
+      return { ok: true, akun: await akunIklan(env) };
+    case "kirimgrup": {
+      const chat = grupId(env);
+      const text = String(b.text ?? "").trim();
+      if (!chat || !text) throw new Error("grup belum diatur / teks kosong");
+      await send(env, chat, text.slice(0, 12000));
+      return { ok: true };
+    }
+    default:
+      return { ok: aksi === "bantuan", aksi: AKSI };
+  }
+}
+
 const halaman = (t: string) =>
   new Response(`<meta charset=utf-8><meta name=viewport content="width=device-width"><h2>${t}</h2>`, { headers: { "content-type": "text/html; charset=utf-8" } });
 
@@ -567,7 +746,7 @@ export default {
     // Tiap hari 08:00 WIB: riset konten harian (di Workflow karena web search bisa lama),
     // lalu laporan iklan kemarin (Senin ditambah rekap 7 hari).
     if (c.cron === CRON_IKLAN) {
-      if (grupId(env))
+      if (grupId(env) && pakaiApi(env))
         await env.KONTEN_FLOW.create({ id: `riset-${c.scheduledTime}`, params: { job: "riset", origin: "https://konten.puncakgovillas.com" } }).catch(console.error);
       return laporanIklanTerjadwal(env, new Date(c.scheduledTime).getUTCDay() === 1);
     }
@@ -588,6 +767,17 @@ export default {
       if (!text) return Response.json({ error: "laporan kosong" }, { status: 400 });
       await send(env, chat, text);
       return Response.json({ ok: true });
+    }
+
+    // Perintah dari Claude di project chat (lewat GitHub Actions "perintah.yml"), dijaga EDITOR_KEY.
+    if (req.method === "POST" && url.pathname === "/api/perintah") {
+      if (!env.EDITOR_KEY || req.headers.get("x-editor-key") !== env.EDITOR_KEY) return new Response("forbidden", { status: 403 });
+      const b = await req.json<Record<string, unknown>>().catch(() => ({}) as Record<string, unknown>);
+      try {
+        return Response.json(await perintah(env, b, url.origin));
+      } catch (e) {
+        return Response.json({ ok: false, error: e instanceof Error ? e.message : String(e) }, { status: 500 });
+      }
     }
 
     if (req.method === "GET" && url.pathname === "/tg/setup") {
@@ -711,6 +901,11 @@ export class KontenFlow extends WorkflowEntrypoint<Env, FlowParams> {
     await step.do("jawab", { retries: { limit: 0, delay: 1000 }, timeout: "15 minutes" }, async () => {
       if (event.payload.job === "riset") {
         await jalanRiset(this.env, grupId(this.env));
+        return "ok";
+      }
+      if (event.payload.job === "posting" && event.payload.draftId) {
+        const d = await getDraft(this.env, event.payload.draftId);
+        if (d?.status === "proses") await jalankanPosting(this.env, d, event.payload.origin);
         return "ok";
       }
       if (event.payload.job === "drive") {

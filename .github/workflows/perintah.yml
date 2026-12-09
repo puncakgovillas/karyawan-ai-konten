@@ -1,0 +1,51 @@
+name: Perintah dari Claude
+
+# Jembatan project chat Claude -> Worker konten (konten.puncakgovillas.com/api/perintah).
+# Claude di project chat nyalain ini pakai scripts/perintah.sh, hasilnya dibaca dari log.
+run-name: "perintah ${{ inputs.aksi }} ${{ inputs.tag }}"
+on:
+  workflow_dispatch:
+    inputs:
+      aksi:
+        description: "Aksi (antrian, cekdrive, draft, caption, posting, batal, shorts, akun, iklan, ...)"
+        required: true
+        default: bantuan
+      data:
+        description: 'Data JSON tambahan, mis. {"id":"ab12cd34"}'
+        default: "{}"
+      tag:
+        description: "Penanda run (diisi otomatis)"
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  perintah:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Kirim perintah
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          AKSI: ${{ inputs.aksi }}
+          DATA: ${{ inputs.data }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          data = json.loads(os.environ.get("DATA") or "{}")
+          data["aksi"] = os.environ["AKSI"]
+          req = urllib.request.Request(
+              "https://konten.puncakgovillas.com/api/perintah",
+              data=json.dumps(data).encode(),
+              headers={"content-type": "application/json", "x-editor-key": os.environ["EDITOR_KEY"],
+                       "user-agent": "PuncakGoVillas-KaryawanAI/1.0"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=300) as r:
+                  body = r.read().decode()
+          except urllib.error.HTTPError as e:
+              body = json.dumps({"ok": False, "http": e.code, "error": e.read().decode()[:2000]})
+          print("HASIL>>" + body.replace("\n", "\\n"))
+          PY

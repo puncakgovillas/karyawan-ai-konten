@@ -32,7 +32,9 @@ export const kunciShortHariIni = () => `shorts:hari:${hariWib()}`;
 
 type Deps = {
   chatId: number;
+  // Balikin "" kalau caption ditulis belakangan (sama Claude di project chat).
   buatCaption: (topik: string, short?: boolean, gambarJpegB64?: string) => Promise<string>;
+  pakaiGambar?: boolean; // ambil thumb.jpg buat buatCaption (cuma kalau AI di Worker nyala)
   saveDraft: (d: Draft) => Promise<void>;
   kirimPreview: (d: Draft, catatan: string) => Promise<void>;
 };
@@ -61,13 +63,17 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
     const pilih = video ?? foto[0];
     const capFile = isi.find((f) => isCaption(f) && f.name !== KETERANGAN);
     let caption = capFile ? await readText(env, capFile) : "";
-    if (!caption && short) {
+    const thumb = isi.find((f) => f.name === THUMB);
+    let bahan = folder.name;
+    if (short) {
       const ketFile = isi.find((f) => f.name === KETERANGAN);
       let ket = ketFile ? await readText(env, ketFile) : "";
       if (ketAcak(ket)) ket = "";
-      const thumb = isi.find((f) => f.name === THUMB);
-      const gambar = thumb ? await base64File(env, thumb).catch(() => undefined) : undefined;
-      caption = await deps.buatCaption(ket || "(nggak ada keterangan, lihat gambarnya)", true, gambar);
+      bahan = ket || "(nggak ada keterangan, lihat thumb.jpg)";
+      if (!caption) {
+        const gambar = thumb && deps.pakaiGambar ? await base64File(env, thumb).catch(() => undefined) : undefined;
+        caption = await deps.buatCaption(bahan, true, gambar);
+      }
     }
     if (!caption) caption = await deps.buatCaption(folder.name);
 
@@ -83,6 +89,9 @@ export async function cekSiapPosting(env: DriveEnv, deps: Deps): Promise<number>
       mime: pilih.mimeType,
       driveFolderId: folder.id,
       short: short || undefined,
+      bahan,
+      thumbId: thumb?.id,
+      dibuat: Date.now(),
     };
     await deps.saveDraft(d);
     await env.KONTEN_KV.put(seenKey, d.id, { expirationTtl: 60 * 60 * 24 * 90 });
