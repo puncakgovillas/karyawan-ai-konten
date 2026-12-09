@@ -3,7 +3,7 @@ import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloud
 import { KNOWLEDGE } from "./knowledge";
 import { akunIklan, laporan, LABEL, parsePeriode } from "./iklan";
 import { bagiFolder, driveSiap, driveToken, findOrCreateFolder, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
-import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, kunciShortHariIni } from "./siap-posting";
+import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, shortHariIni } from "./siap-posting";
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
 import { akunMeta, akunThreads, getDraft, labelTujuan, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 import { akunYouTube } from "./youtube";
@@ -30,6 +30,7 @@ export interface Env {
   TIKTOK_MODE?: string; // "draft" (default, masuk inbox TikTok) | "langsung"
   TIKTOK_FOTO?: string; // "1" kalau domain udah diverifikasi di TikTok (buat posting foto)
   SHORTS_TUJUAN?: string; // platform Shorts harian (default YouTube), lihat wrangler.toml
+  SHORTS_PER_HARI?: string; // jumlah preview Short per hari (default 5, maks 6 karena kuota YouTube API)
   KONTEN_KV: KVNamespace;
   KONTEN_FLOW: Workflow<FlowParams>;
 }
@@ -42,6 +43,7 @@ const CRON_IKLAN = "0 1 * * *"; // harus sama dengan wrangler.toml
 const JAM_INGET_SHORTS_UTC = 8;
 const BAHAN_MENTAH_ID = "1AO0nGW3OJGQ1a6mV3kfKJkarsxbga08k"; // Drive "03 Bahan Mentah"
 const SHORTS_HARIAN = "Shorts Harian";
+const perHari = (env: Env) => Math.min(6, Math.max(1, Number(env.SHORTS_PER_HARI) || 5));
 
 const SYSTEM = `Kamu "PGV Konten", karyawan AI tim konten & sosmed PuncakGoVillas.
 Bosmu Yunus. Bahasa: Indonesia santai, singkat, to the point (ini chat Telegram).
@@ -351,6 +353,7 @@ async function jalanCekDrive(env: Env, chatId = grupId(env)): Promise<number> {
   if (!chatId || !(await driveSiap(env))) return 0;
   return cekSiapPosting(env, {
     chatId,
+    shortsPerHari: perHari(env),
     buatCaption: (topik, short, gambar) =>
       short
         ? captionShort(env, topik, gambar)
@@ -486,7 +489,7 @@ async function handleShorts(env: Env, msg: TgMessage, cmd: string, arg: string) 
       return send(env, msg.chat.id, `✅ ${email} sekarang bisa upload ke folder Shorts Harian (dia dapet email undangan dari Google Drive).\n${link}\n\n${CARA_UPLOAD}`, msg.message_id);
     }
     const q = await antrianShorts(env, BAHAN_MENTAH_ID);
-    const hariIni = (await env.KONTEN_KV.get(kunciShortHariIni())) ? "✅ udah ada" : "belum ada";
+    const hariIni = `${await shortHariIni(env)} dari ${perHari(env)} Short`;
     return send(
       env,
       msg.chat.id,
@@ -502,12 +505,12 @@ const CARA_UPLOAD = `Cara upload (dari HP):
 1. Buka app Google Drive > folder "Shorts Harian"
 2. Pencet + > Upload > pilih video
 3. Biar caption-nya pas, ganti nama file jadi keterangannya, misal "survei villa CH 107" atau "tamu dateng ke kantor" (opsional)
-1 video = 1 Short. Robot edit tiap 2 jam (9:16, logo, maks 60 detik), preview masuk grup, tayang setelah Yunus pencet ✅. Maks 1 Short per hari, sisanya antri buat besok.`;
+1 video = 1 Short. Robot edit tiap 2 jam (9:16, logo, maks 60 detik), preview masuk grup, tayang setelah Yunus pencet ✅. Maks 5 Short per hari (disebar 08.00-20.00), sisanya antri.`;
 
 // 15:00 WIB: kalau hari ini belum ada Short yang dipreview, ingetin grup.
 async function ingetinShorts(env: Env) {
   const chat = grupId(env);
-  if (!chat || !(await driveSiap(env)) || (await env.KONTEN_KV.get(kunciShortHariIni()))) return;
+  if (!chat || !(await driveSiap(env)) || (await shortHariIni(env))) return;
   const q = await antrianShorts(env, BAHAN_MENTAH_ID);
   if (q.mentah || q.siap) return; // ada yang lagi diedit / antri, nanti juga nongol
   const folderId = await findOrCreateFolder(env, BAHAN_MENTAH_ID, SHORTS_HARIAN);

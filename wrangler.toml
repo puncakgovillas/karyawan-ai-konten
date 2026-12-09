@@ -24,6 +24,8 @@ TIKTOK_CLIENT_KEY = "sbawljsgfxfu9khf8a"
 # Platform buat Shorts harian (video momen karyawan dari Drive "03 Bahan Mentah/Shorts Harian"), dipisah koma.
 # Pilihan: YouTube,TikTok,Instagram,Facebook,Threads
 SHORTS_TUJUAN = "YouTube"
+# Jumlah preview Short per hari, disebar rata 08.00-20.00 WIB. Maks 6 (kuota upload YouTube API ~6/hari).
+SHORTS_PER_HARI = "5"
 # Akun iklan Meta yang dibaca karyawan Iklan: "Abi Adam Idris" (yang aktif). Jangan 296663658903213 (Muhammad Yunus),
 # 51055826 (ditutup), atau Adisha Villas. Ganti di sini kalau pindah akun.
 AKUN_IKLAN = "act_458633309955132"
