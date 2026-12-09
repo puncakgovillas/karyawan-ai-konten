@@ -410,7 +410,7 @@ def proses_short(item, shorts_id, logo, musik_list, arsip_id):
         video = [item]
     ket = keterangan(nama)
     # Tanggal dari waktu upload + id file -> nama folder tetap sama kalau diulang (nggak dobel).
-    judul = f"Short {wib(item.get('createdTime'))} - {ket or 'momen ' + item['id'][-6:]}"
+    judul = judul_short(item)
     print(f"- {judul}: {len(video)} klip", flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         kerja = Path(tmp)
@@ -434,6 +434,34 @@ def proses_short(item, shorts_id, logo, musik_list, arsip_id):
             upload(ket_file, tujuan, "text/plain")
     move(item["id"], shorts_id, arsip_id)
     print(f"  ✅ {judul} di 04 Siap Posting")
+
+
+def judul_short(item) -> str:
+    # Id file ikut biar 2 video dengan nama sama ("check in villa braja") nggak numpuk di 1 folder.
+    return f"Short {wib(item.get('createdTime'))} - {keterangan(item['name']) or 'momen'} [{item['id'][-5:]}]"
+
+
+def kembalikan_dobel(shorts_id, selesai_id):
+    """Sekali jalan (7 Des): versi lama namain folder tanpa id, jadi video bernama sama ketiban dan cuma 1 yang keupload.
+    Folder lama dipindah ke 04/Batal, semua video mentahnya dibalikin ke Shorts Harian buat diedit ulang."""
+    arsip = next((f for f in children(selesai_id) if f["mimeType"] == FOLDER and f["name"] == SHORTS), None)
+    if not arsip:
+        return
+    grup = {}
+    for f in children(arsip["id"]):
+        ket = keterangan(f["name"])
+        if f["mimeType"].startswith("video/") and ket:
+            grup.setdefault(f"Short {wib(f.get('createdTime'))} - {ket}", []).append(f)
+    siap = {f["name"]: f for f in children(SIAP_ID) if f["mimeType"] == FOLDER}
+    batal = None
+    for nama, raws in grup.items():
+        if len(raws) < 2 or nama not in siap:
+            continue
+        batal = batal or folder(SIAP_ID, "Batal")
+        move(siap[nama]["id"], SIAP_ID, batal)
+        for r in raws:
+            move(r["id"], arsip["id"], shorts_id)
+        print(f"- {nama}: {len(raws)} video ketiban, diedit ulang")
 
 
 def proses_shorts(shorts_id, logo, musik_list, selesai_id):
@@ -505,6 +533,7 @@ def main():
             except Exception as e:  # satu konten gagal jangan ngeblok yang lain
                 print(f"  ❌ {k['name']}: {e}", flush=True)
                 rename(k["id"], GAGAL + k["name"])
+        kembalikan_dobel(folder(BAHAN_ID, SHORTS), selesai_id)
         proses_shorts(folder(BAHAN_ID, SHORTS), logo, musik_list, selesai_id)
         lengkapi_thumb()
 
