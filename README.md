@@ -135,3 +135,21 @@ Buat video momen harian (orang survei villa, tamu dateng ke kantor, dll) yang ta
 4. Bot kirim preview + caption (ditulis AI dari keterangan) ke grup, **maks 1 Short per hari** biar rutin; sisanya antri besok. Tayang setelah ✅.
 5. Tujuan Shorts diatur di var `SHORTS_TUJUAN` (default `YouTube`; bisa `YouTube,TikTok,Instagram,Facebook`).
 6. Jam 15.00 WIB bot ngingetin grup kalau hari itu belum ada video. `/shorts` buat cek antrian.
+
+## Admin CS WhatsApp (`src/wa-cs.ts`, `src/wa-harga.ts`)
+
+Bot bales chat calon tamu di WA 0889 3939 090 lewat **WhatsApp Business API resmi** (bukan Fonnte, biar nomor aman).
+Nomor tetap bisa dipakai di app WhatsApp Business (coexistence lewat 360dialog).
+
+- Webhook: `https://konten.puncakgovillas.com/wa` (nggak pakai cron). Pesan dijawab lewat Workflow, nunggu 8 detik biar bubble beruntun dijawab sekali.
+- Data villa, harga, dan tanggal terisi diambil langsung dari `puncakgovillas.com/api/data` (rumus harga = app.js website).
+- Saklar dari grup Telegram: `/wabot` (status), `/wabot mati`, `/wabot uji` (cuma bales `WA_NOMOR_UJI`), `/wabot aktif`, `/wabot lanjut 628xxx`.
+- Default **mati**. Bot nggak pernah kirim pesan duluan / blast.
+- Oper ke admin (lapor ke grup Telegram, bot diam di chat itu `WA_JEDA_JAM` jam): booking/DP/rekening, bukti transfer/foto, nego/diskon, komplain, minta admin, data nggak ada, atau > 40 balasan/hari.
+- Kalau admin bales sendiri dari app WA Business, bot otomatis diam di chat itu (webhook `smb_message_echoes`).
+- Peringatan kualitas nomor dari Meta (`phone_number_quality_update`, `account_update`) langsung dilapor ke grup.
+
+Secret:
+- Lewat 360dialog: `WA_PROVIDER=360dialog`, `WA_TOKEN` (API key 360dialog), `WA_VERIFY_TOKEN`. Webhook di 360dialog diisi `https://konten.puncakgovillas.com/wa?k=<WA_VERIFY_TOKEN>`.
+- Lewat Meta langsung: `WA_TOKEN` (token System User), `WA_PHONE_ID`, `WA_APP_SECRET`, `WA_VERIFY_TOKEN`; subscribe field `messages`, `smb_message_echoes`, `phone_number_quality_update`, `account_update`.
+- `WA_NOMOR_UJI` (format 628xxx, pisah koma), opsional `WA_MODEL` (default `claude-sonnet-5-5`), `WA_JEDA_JAM` (default 12).
