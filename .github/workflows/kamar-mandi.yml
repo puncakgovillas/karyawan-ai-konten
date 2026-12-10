@@ -1,0 +1,30 @@
+name: Tambah kamar mandi di PDF villa lama (sekali jalan)
+
+# Jalan kalau file pdfvilla/kamar_mandi_mode.txt di-push ke branch ini (isi: dry / jalan).
+on:
+  push:
+    branches: [claude/project-thread-lv73lx]
+    paths: [pdfvilla/kamar_mandi_mode.txt]
+  workflow_dispatch:
+
+concurrency:
+  group: kamar-mandi
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  respec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt pdfplumber pypdf reportlab
+      - run: MODE=$(cat pdfvilla/kamar_mandi_mode.txt) python pdfvilla/kamar_mandi_massal.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
