@@ -202,3 +202,40 @@ export function parsePeriode(arg: string): Periode {
   if (/7|minggu|pekan/.test(a)) return "last_7d";
   return "yesterday";
 }
+
+// Upload aset ke library akun iklan (gambar/video). Cuma nambah media ke library, nggak bikin/ubah iklan & nggak keluar duit.
+// Dipakai Claude dari project chat (scripts/perintah.sh iklanaset) biar kreatif bisa langsung dipilih di Ads Manager.
+async function akunUtama(env: IklanEnv): Promise<string> {
+  const a = (await akunIklan(env))[0];
+  return a.id;
+}
+
+export async function uploadAsetIklan(env: IklanEnv, url: string, nama?: string) {
+  if (!/^https:\/\/raw\.githubusercontent\.com\/puncakgovillas\/karyawan-ai-konten\//.test(url))
+    throw new Error("url aset harus dari repo karyawan-ai-konten (raw.githubusercontent.com)");
+  const akun = await akunUtama(env);
+  const t = env.META_ADS_TOKEN!;
+  const namaFile = nama || url.split("/").pop() || "aset";
+  if (/\.(mp4|mov)$/i.test(url)) {
+    const r = await fetch(`${GRAPH}/${akun}/advideos`, {
+      method: "POST",
+      body: new URLSearchParams({ file_url: url, name: namaFile, access_token: t }),
+    });
+    const j = await r.json<any>();
+    if (j.error) throw new Error(`Meta: ${j.error.message}`);
+    return { jenis: "video", id: j.id, nama: namaFile };
+  }
+  const img = await fetch(url);
+  if (!img.ok) throw new Error(`gagal ambil gambar ${img.status}`);
+  const buf = new Uint8Array(await img.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  const r = await fetch(`${GRAPH}/${akun}/adimages`, {
+    method: "POST",
+    body: new URLSearchParams({ bytes: btoa(bin), name: namaFile, access_token: t }),
+  });
+  const j = await r.json<any>();
+  if (j.error) throw new Error(`Meta: ${j.error.message}`);
+  const img0 = Object.values(j.images ?? {})[0] as any;
+  return { jenis: "gambar", hash: img0?.hash, nama: namaFile };
+}

@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
 import { KNOWLEDGE } from "./knowledge";
-import { akunIklan, laporan, LABEL, parsePeriode, ringkasan } from "./iklan";
+import { akunIklan, laporan, LABEL, parsePeriode, ringkasan, uploadAsetIklan } from "./iklan";
 import { bagiFolder, driveSiap, driveToken, findOrCreateFolder, googleLoginUrl, simpanLoginGoogle, youtubeSiap, type Layanan } from "./drive";
 import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, kunciShortHariIni } from "./siap-posting";
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
@@ -589,6 +589,7 @@ const AKSI = {
   akun: "cek akun IG/FB/Threads/YouTube/TikTok",
   iklan: "{periode: today|yesterday|last_7d|last_30d} angka iklan Meta (mentah, saran ditulis Claude)",
   iklanakun: "akun iklan yang kesambung",
+  iklanaset: "upload gambar/video dari repo ke library akun iklan Meta (cuma library, nggak bikin iklan): {\"urls\":[...]}",
   kirimgrup: "{text} kirim pesan ke grup Telegram Kantor PGV",
 };
 
@@ -718,6 +719,19 @@ async function perintah(env: Env, b: Record<string, unknown>, origin: string): P
     }
     case "iklanakun":
       return { ok: true, akun: await akunIklan(env) };
+    case "iklanaset": {
+      // {"urls":["https://raw.githubusercontent.com/puncakgovillas/karyawan-ai-konten/..."]} -> upload ke library akun iklan
+      const urls: string[] = Array.isArray(b.urls) ? b.urls.map(String) : [String(b.url ?? "")];
+      const hasil = [];
+      for (const u of urls.slice(0, 10)) {
+        try {
+          hasil.push({ url: u, ok: true, ...(await uploadAsetIklan(env, u)) });
+        } catch (e) {
+          hasil.push({ url: u, ok: false, error: pesanError(e) });
+        }
+      }
+      return { ok: hasil.every((h) => h.ok), hasil };
+    }
     case "kirimgrup": {
       const chat = grupId(env);
       const text = String(b.text ?? "").trim();
