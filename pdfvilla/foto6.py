@@ -55,8 +55,9 @@ def ambil(vid, fid):
         imgs = page.get_images(full=True)
         if not imgs:
             continue
-        # gambar terbesar di halaman = foto villa
-        best = max(imgs, key=lambda x: x[2] * x[3])
+        # foto villa = gambar terbesar tanpa transparansi (logo & bar PGV pakai smask)
+        foto = [x for x in imgs if not x[1]] or imgs
+        best = max(foto, key=lambda x: x[2] * x[3])
         im = Image.open(io.BytesIO(doc.extract_image(best[0])["image"])).convert("RGB")
         if im.width > 1280:
             im = im.resize((1280, round(im.height * 1280 / im.width)), Image.LANCZOS)
