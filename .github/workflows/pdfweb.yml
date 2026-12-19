@@ -1,0 +1,29 @@
+name: PDF villa dari data website
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["pdfvilla/pdfweb.txt"]
+
+permissions:
+  contents: write
+
+jobs:
+  pdfweb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt pymupdf reportlab
+      - run: python pdfvilla/pdfweb.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+      - name: Simpen ke branch
+        run: |
+          rm -rf tmp-pdfweb && mv out tmp-pdfweb
+          git config user.name "pgv-bot" && git config user.email "bot@puncakgovillas.com"
+          git add tmp-pdfweb && git commit -qm "tmp: pdfweb" && git push -q origin HEAD:${GITHUB_REF_NAME}
