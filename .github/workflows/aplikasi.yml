@@ -1,0 +1,48 @@
+name: Villa dari aplikasi -> backup Drive + PDF
+
+# Villa yang diinput/diubah admin atau mitra lewat aplikasi PGV Admin (/admin website):
+# data mentah dibackup ke Drive "1. Siap PDF/<Mitra X>/2. Dari Aplikasi/<villa>", PDF otomatis ke "hasil pdf puncakgovillas".
+on:
+  schedule:
+    - cron: "25 */2 * * *" # tiap 2 jam (menit 25)
+  workflow_dispatch:
+    inputs:
+      tes:
+        description: "ID villa buat tes bikin PDF aja (kosong = jalan biasa)"
+        type: string
+        default: ""
+  push:
+    branches: ["claude/**"]
+    paths: ["pdfvilla/aplikasi.py", "pdfvilla/pdfgen.py", ".github/workflows/aplikasi.yml"]
+
+concurrency:
+  group: aplikasi-villa
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  robot:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+      WORKER_URL: https://konten.puncakgovillas.com
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt reportlab
+      - name: Tes PDF (push ke branch / isi ID villa)
+        if: github.event_name == 'push' || inputs.tes != ''
+        run: python pdfvilla/aplikasi.py --tes "${{ inputs.tes || '1uesa9y' }}"
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' || inputs.tes != ''
+        with:
+          name: tes-pdf
+          path: out/
+      - name: Jalan biasa
+        if: inputs.tes == ''
+        run: python pdfvilla/aplikasi.py
