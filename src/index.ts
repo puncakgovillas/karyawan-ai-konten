@@ -7,6 +7,7 @@ import { antrianShorts, arsipkan, cekSiapPosting, FOLDER_BATAL, FOLDER_TAYANG, k
 import { formatRiset, getRiset, risetHarian, tombolRiset, topikDariIde } from "./riset";
 import { akunMeta, akunThreads, getDraft, labelTujuan, publish, saveDraft, serveMedia, threadsToken, type Draft } from "./publisher";
 import { akunYouTube } from "./youtube";
+import { rapikanBackup, simpanBackup, simpanFoto } from "./backup";
 import { akunTikTok, simpanLoginTikTok, tiktokLoginUrl, tiktokMode, tiktokSiap } from "./tiktok";
 
 export interface Env {
@@ -781,6 +782,35 @@ export default {
       if (!text) return Response.json({ error: "laporan kosong" }, { status: 400 });
       await send(env, chat, text);
       return Response.json({ ok: true });
+    }
+
+    // Cadangan harian dari Worker website (cron 03:00 WIB) -> Google Drive "Backup PGV/<tanggal>". Cuma lewat service binding.
+    if (req.method === "POST" && url.hostname === "lapor.internal" && url.pathname === "/backup") {
+      try {
+        const id = await simpanBackup(env, url.searchParams.get("tgl") ?? "", url.searchParams.get("nama") ?? "", await req.arrayBuffer());
+        return Response.json({ ok: true, id });
+      } catch (e) {
+        return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });
+      }
+    }
+    if (req.method === "POST" && url.hostname === "lapor.internal" && url.pathname === "/backup/foto") {
+      try {
+        return Response.json({ ok: true, id: await simpanFoto(env, url.searchParams.get("nama") ?? "", await req.arrayBuffer()) });
+      } catch (e) {
+        return Response.json({ error: String((e as Error)?.message ?? e) }, { status: 500 });
+      }
+    }
+    if (req.method === "POST" && url.hostname === "lapor.internal" && url.pathname === "/backup/selesai") {
+      const b = await req.json<{ tgl?: string; ok?: string[]; gagal?: string[] }>().catch(() => ({}) as { tgl?: string; ok?: string[]; gagal?: string[] });
+      const tgl = String(b.tgl ?? "");
+      let dibuang = 0, err = "";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(tgl)) dibuang = await rapikanBackup(env, tgl).catch((e) => { err = String(e?.message ?? e); return 0; });
+      const gagal = (b.gagal ?? []).concat(err ? ["rapikan: " + err] : []);
+      await env.KONTEN_KV.put("backup:terakhir", JSON.stringify({ tgl, ok: b.ok ?? [], gagal, dibuang, at: new Date().toISOString() }));
+      // Cuma lapor ke grup kalau ada yang gagal (biar nggak berisik tiap hari).
+      const chat = grupId(env);
+      if (gagal.length && chat) await send(env, chat, `⚠️ Backup harian ${tgl} ada yang gagal:\n- ${gagal.join("\n- ")}`.slice(0, 4000)).catch(() => {});
+      return Response.json({ ok: true, dibuang });
     }
 
     // Perintah dari Claude di project chat (lewat GitHub Actions "perintah.yml"), dijaga EDITOR_KEY.
