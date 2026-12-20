@@ -1,0 +1,53 @@
+name: Build aplikasi Android PGV Admin
+
+# APK "PGV Admin" (buka halaman admin puncakgovillas.com buat admin & mitra).
+# Hasil: artifact "PGV-Admin-apk" di run ini + file "PGV Admin.apk" di Drive folder "Aplikasi PGV Admin".
+on:
+  push:
+    paths: ["aplikasi-android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: android
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt
+      - name: Ambil kunci tanda tangan dari Drive
+        run: python aplikasi-android/drive_apk.py kunci
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+      - name: Build APK
+        working-directory: aplikasi-android
+        run: gradle --no-daemon assembleRelease
+        env:
+          VERSI_KODE: ${{ github.run_number }}
+      - run: cp aplikasi-android/app/build/outputs/apk/release/app-release.apk "PGV-Admin.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PGV-Admin-apk
+          path: PGV-Admin.apk
+      - name: Taruh APK di Drive
+        run: python aplikasi-android/drive_apk.py upload PGV-Admin.apk
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
