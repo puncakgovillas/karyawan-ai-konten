@@ -37,6 +37,7 @@ import requests  # noqa: E402
 SIAP = "1AMrQbqE3m5hd_7-fVkmlLZNketRnu9QY"
 HASIL = "13L60Bya1hrKVjq0BepHl8bIyAaK2648v"
 DONE = "1. Done PDF"
+DARI_APLIKASI = "2. Dari Aplikasi"  # backup data mentah villa dari aplikasi (pdfvilla/aplikasi.py), bukan antrian
 MARKER = "✅ Sudah dibikin PDF"
 DIPINDAH = "📁 Udah dipindah ke Done PDF"
 DITUNDA = "⏸ Dilewati"  # dibikin Claude kalau villa nunggu pemilik (spek kosong, nama ragu, akun belum ada)
@@ -174,7 +175,7 @@ def kumpulin_villa(errors):
         if re.match(r"^(Mitra|Admin)\s", f["name"], flags=re.I):
             nama, inisial, pakai_mitra = pengelola_info(f["name"])
             for v in ls(f["id"]):
-                if v["mimeType"] != FOLDER:
+                if v["mimeType"] != FOLDER or v["name"].strip() == DARI_APLIKASI:
                     continue
                 base = {"asal": "pengelola", "folder_pengelola": f["name"], "pengelola": nama,
                         "inisial": inisial, "pakai_mitra": pakai_mitra}

@@ -1,0 +1,39 @@
+plugins { id 'com.android.application' }
+
+// Versi naik otomatis tiap build di GitHub Actions (VERSI_KODE = nomor run), biar APK baru bisa dipasang di atas yang lama.
+def kode = (System.getenv("VERSI_KODE") ?: "1").toInteger()
+
+android {
+    namespace 'com.puncakgovillas.admin'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.puncakgovillas.admin'
+        minSdk 24
+        targetSdk 34
+        versionCode kode
+        versionName "1.0." + kode
+    }
+    signingConfigs {
+        rilis {
+            // Kunci tanda tangan diambil dari Drive oleh kunci.py (nggak pernah masuk repo, repo ini publik).
+            storeFile file(System.getenv("KUNCI_FILE") ?: "kunci-tidak-ada.jks")
+            storePassword System.getenv("KUNCI_PASS") ?: ""
+            keyAlias "pgv"
+            keyPassword System.getenv("KUNCI_PASS") ?: ""
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.rilis
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.1.0'
+}
