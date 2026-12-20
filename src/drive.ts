@@ -146,3 +146,31 @@ export async function bagiFolder(env: DriveEnv, folderId: string, email: string)
     body: JSON.stringify({ role: "writer", type: "user", emailAddress: email }),
   });
 }
+
+/** Upload file (multipart, buat file kecil-sedang) ke folder. cekDobel: kalau nama sama udah ada di folder itu, isinya diganti. */
+export async function uploadFile(env: DriveEnv, folderId: string, name: string, mime: string, data: ArrayBuffer, cekDobel = true) {
+  const ada = cekDobel ? (await listChildren(env, folderId)).find((f) => f.name === name && !isFolder(f)) : undefined;
+  const meta = ada ? { name } : { name, parents: [folderId] };
+  const b = "pgv" + crypto.randomUUID().replace(/-/g, "");
+  const body = new Blob([
+    `--${b}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\ncontent-type: ${mime}\r\n\r\n`,
+    data,
+    `\r\n--${b}--`,
+  ]);
+  const t = await driveToken(env);
+  const r = await fetch(
+    `https://www.googleapis.com/upload/drive/v3/files${ada ? `/${ada.id}` : ""}?uploadType=multipart&supportsAllDrives=true`,
+    { method: ada ? "PATCH" : "POST", headers: { authorization: `Bearer ${t}`, "content-type": `multipart/related; boundary=${b}` }, body },
+  );
+  if (!r.ok) throw new Error(`Drive upload ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  return (await r.json<any>()).id as string;
+}
+
+/** Pindahin file/folder ke Sampah Drive (masih bisa dibalikin 30 hari). */
+export async function trashFile(env: DriveEnv, fileId: string) {
+  await api(env, `files/${fileId}?supportsAllDrives=true`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ trashed: true }),
+  });
+}
