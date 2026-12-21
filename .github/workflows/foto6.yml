@@ -1,0 +1,30 @@
+name: Foto villa dari PDF hasil (foto6)
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["pdfvilla/foto6.txt"]
+
+permissions:
+  contents: write
+
+jobs:
+  ambil:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt pymupdf
+      - run: python pdfvilla/foto6.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+      # artifact nggak bisa didownload dari sandbox Claude, jadi hasil ditaruh sementara di branch ini
+      - name: Simpen ke branch
+        run: |
+          rm -rf tmp-foto6 && mv out tmp-foto6
+          git config user.name "pgv-bot" && git config user.email "bot@puncakgovillas.com"
+          git add tmp-foto6 && git commit -qm "tmp: foto6" && git push -q origin HEAD:${GITHUB_REF_NAME}

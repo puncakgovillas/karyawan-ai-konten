@@ -1,0 +1,29 @@
+name: Audit PDF villa vs website
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["pdfvilla/audit.txt"]
+
+permissions:
+  contents: write
+
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q -r editor/requirements.txt pymupdf
+      - run: python pdfvilla/audit.py
+        env:
+          EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
+          WORKER_URL: https://konten.puncakgovillas.com
+      - name: Simpen ke branch
+        run: |
+          rm -rf tmp-audit && mv out tmp-audit
+          git config user.name "pgv-bot" && git config user.email "bot@puncakgovillas.com"
+          git add tmp-audit && git commit -qm "tmp: audit" && git push -q origin HEAD:${GITHUB_REF_NAME}
