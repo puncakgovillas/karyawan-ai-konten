@@ -11,6 +11,10 @@ on:
         description: "ID villa buat tes bikin PDF aja (kosong = jalan biasa)"
         type: string
         default: ""
+      semua:
+        description: "Backup data mentah SEMUA villa input manual yang belum punya folder (sekali aja)"
+        type: boolean
+        default: false
   push:
     branches: ["claude/**"]
     paths: ["pdfvilla/aplikasi.py", "pdfvilla/pdfgen.py", ".github/workflows/aplikasi.yml"]
@@ -25,7 +29,7 @@ permissions:
 jobs:
   robot:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 300
     env:
       EDITOR_KEY: ${{ secrets.EDITOR_KEY }}
       WORKER_URL: https://konten.puncakgovillas.com
@@ -43,6 +47,9 @@ jobs:
         with:
           name: tes-pdf
           path: out/
+      - name: Backup semua villa lama
+        if: inputs.semua
+        run: python pdfvilla/aplikasi.py --backup-semua
       - name: Jalan biasa
-        if: inputs.tes == ''
+        if: inputs.tes == '' && !inputs.semua
         run: python pdfvilla/aplikasi.py
