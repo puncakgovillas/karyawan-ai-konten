@@ -160,15 +160,15 @@ def tes(vid):
 
 
 def backup_semua():
-    """--backup-semua: villa input manual di web (bukan dari robot Drive) yang belum punya folder backup -> foto + Data villa.txt.
+    """--backup-semua: SEMUA villa di web (kecuali ditolak) yang belum punya folder backup -> foto web + Data villa.txt,
+    biar strukturnya seragam per mitra (dipakai buat katalog WA, user 21 Des).
     Cuma nambah file di Drive, nggak bikin PDF, nggak ubah web. State disimpen tiap 5 villa (aman kalau run kepotong)."""
     data = requests.get("https://puncakgovillas.com/api/data", headers=UA, timeout=60).json()
     villas = data["villas"]
     nama_akun = {x.get("createdById"): x.get("createdBy") for x in villas if x.get("createdById") and x.get("createdBy")}
     state, sfid = baca_state()
     S = state["villa"]
-    calon = [v for v in villas if v.get("createdBy") != BOT and v.get("status") != "rejected"
-             and not S.get(v["id"], {}).get("folder") and v.get("photos")]
+    calon = [v for v in villas if v.get("status") != "rejected" and not S.get(v["id"], {}).get("folder") and v.get("photos")]
     print(f"{len(calon)} villa mau dibackup")
     hasil = {}
     for i, v in enumerate(calon, 1):
