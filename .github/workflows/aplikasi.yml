@@ -4,7 +4,7 @@ name: Villa dari aplikasi -> backup Drive + PDF
 # data mentah dibackup ke Drive "1. Siap PDF/<Mitra X>/2. Dari Aplikasi/<villa>", PDF otomatis ke "hasil pdf puncakgovillas".
 on:
   schedule:
-    - cron: "25 */2 * * *" # tiap 2 jam (menit 25)
+    - cron: "*/10 * * * *" # tiap 10 menit (repo publik = menit Actions gratis); nggak ada yang berubah = selesai ~30 detik
   workflow_dispatch:
     inputs:
       tes:

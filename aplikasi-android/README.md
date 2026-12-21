@@ -8,5 +8,5 @@ Semua data tetap di website. Link luar (WhatsApp, telepon, maps) dibuka di aplik
 - Versi = nomor run GitHub, jadi APK baru tinggal dipasang di atas yang lama (data login tetap).
 - iPhone: buka puncakgovillas.com/admin di Safari > Share > "Tambah ke Layar Utama" (PWA "PGV Admin", nggak perlu akun Apple Developer).
 
-Villa yang diinput lewat aplikasi -> robot `pdfvilla/aplikasi.py` (tiap 2 jam) backup data mentah ke Drive
+Villa yang diinput lewat aplikasi -> robot `pdfvilla/aplikasi.py` (tiap 10 menit) backup data mentah ke Drive
 "1. Siap PDF/<Mitra X>/2. Dari Aplikasi/<villa>" dan bikin PDF ke "hasil pdf puncakgovillas" setelah villanya disetujui.
