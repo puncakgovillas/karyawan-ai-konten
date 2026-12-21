@@ -58,7 +58,18 @@ def baca_state():
     return r.json(), fid
 
 
-def tulis(parent, name, isi, mime, fid=None):
+def tulis(parent, name, isi, mime, fid=None, ulang=True):
+    """Upload/timpa file. Token Drive cuma ~50 menit -> kalau 401, minta token baru sekali terus ulang."""
+    try:
+        return _tulis(parent, name, isi, mime, fid)
+    except requests.HTTPError as e:
+        if ulang and e.response is not None and e.response.status_code == 401:
+            token(baru=True)
+            return _tulis(parent, name, isi, mime, fid)
+        raise
+
+
+def _tulis(parent, name, isi, mime, fid=None):
     h = {"Authorization": f"Bearer {token()}"}
     if fid:
         r = requests.patch(f"{UPLOAD}/{fid}", params={"uploadType": "media"}, data=isi, headers={**h, "Content-Type": mime}, timeout=300)
@@ -168,7 +179,7 @@ def backup_semua():
     nama_akun = {x.get("createdById"): x.get("createdBy") for x in villas if x.get("createdById") and x.get("createdBy")}
     state, sfid = baca_state()
     S = state["villa"]
-    calon = [v for v in villas if v.get("status") != "rejected" and not S.get(v["id"], {}).get("folder") and v.get("photos")]
+    calon = [v for v in villas if v.get("status") != "rejected" and not (S.get(v["id"], {}).get("folder") and S.get(v["id"], {}).get("foto")) and v.get("photos")]
     print(f"{len(calon)} villa mau dibackup")
     hasil = {}
     for i, v in enumerate(calon, 1):
