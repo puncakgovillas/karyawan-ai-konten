@@ -159,6 +159,34 @@ def tes(vid):
     print(f"TES {v['name']}: PDF {path.name} ({n} foto) · PDF lama: {[p['name'] for p, _ in lama]} · backup ke {fold_nama}/{SUB}/{aman(v['name'])}")
 
 
+def backup_semua():
+    """--backup-semua: SEMUA villa di web (kecuali ditolak) yang belum punya folder backup -> foto web + Data villa.txt,
+    biar strukturnya seragam per mitra (dipakai buat katalog WA, user 21 Des).
+    Cuma nambah file di Drive, nggak bikin PDF, nggak ubah web. State disimpen tiap 5 villa (aman kalau run kepotong)."""
+    data = requests.get("https://puncakgovillas.com/api/data", headers=UA, timeout=60).json()
+    villas = data["villas"]
+    nama_akun = {x.get("createdById"): x.get("createdBy") for x in villas if x.get("createdById") and x.get("createdBy")}
+    state, sfid = baca_state()
+    S = state["villa"]
+    calon = [v for v in villas if v.get("status") != "rejected" and not S.get(v["id"], {}).get("folder") and v.get("photos")]
+    print(f"{len(calon)} villa mau dibackup")
+    hasil = {}
+    for i, v in enumerate(calon, 1):
+        s = S.setdefault(v["id"], {})
+        fold_nama, _ = pengelola(v, nama_akun)
+        try:
+            backup(v, s, fold_nama)
+            if s.get("data") is None:
+                s["data"] = sig_data(v)
+            hasil[fold_nama] = hasil.get(fold_nama, 0) + 1
+            print(f"📦 {i}/{len(calon)} {v['name']} -> {fold_nama} ({len(s['foto'])} foto)")
+        except Exception as e:  # noqa: BLE001
+            print(f"❌ {v['name']}: {str(e)[:150]}")
+        if i % 5 == 0 or i == len(calon):
+            tulis(SIAP, STATE, json.dumps(state, ensure_ascii=False).encode(), "application/json", sfid)
+    print("RINGKASAN", json.dumps(hasil, ensure_ascii=False))
+
+
 def main():
     data = requests.get("https://puncakgovillas.com/api/data", headers=UA, timeout=60).json()
     villas = data["villas"]
@@ -229,7 +257,9 @@ def main():
 
 
 if __name__ == "__main__":
-    if "--tes" in sys.argv:
+    if "--backup-semua" in sys.argv:
+        backup_semua()
+    elif "--tes" in sys.argv:
         tes(sys.argv[sys.argv.index("--tes") + 1])
     else:
         main()
