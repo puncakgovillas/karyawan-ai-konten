@@ -172,6 +172,8 @@ def kumpulin_villa(errors):
     for f in ls(SIAP):
         if f["mimeType"] != FOLDER or f["name"].strip() == DONE:
             continue
+        if re.match(r"^Akun [0-9a-f]{8}$", f["name"].strip()):
+            continue  # folder backup robot aplikasi buat akun yang namanya belum kebaca, bukan villa
         if re.match(r"^(Mitra|Admin)\s", f["name"], flags=re.I):
             nama, inisial, pakai_mitra = pengelola_info(f["name"])
             for v in ls(f["id"]):
